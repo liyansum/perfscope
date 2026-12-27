@@ -22,6 +22,7 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include <sys/socket.h>
+#include <sys/resource.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
@@ -539,6 +540,46 @@ static NSString *HexDump(NSData *d, uint64_t base)
     return [lines componentsJoinedByString:@"\n"];
 }
 
+
+extern int proc_pid_rusage(int pid, int flavor, rusage_info_t *buffer);
+static NSString *RUsageDelta(unsigned long ms)
+{
+    if (ms < 100) ms = 100;
+    if (ms > 20000) ms = 20000;
+    rusage_info_v6 a, b;
+    memset(&a, 0, sizeof a); memset(&b, 0, sizeof b);
+    errno = 0;
+    int r1 = proc_pid_rusage(getpid(), RUSAGE_INFO_V6, (rusage_info_t *)&a);
+    int e1 = errno;
+    usleep((useconds_t)(ms * 1000));
+    errno = 0;
+    int r2 = proc_pid_rusage(getpid(), RUSAGE_INFO_V6, (rusage_info_t *)&b);
+    int e2 = errno;
+    if (r1 || r2) {
+        return [NSString stringWithFormat:@"rusage V6 rc=%d/%d errno=%d/%d", r1, r2, e1, e2];
+    }
+    double dt = ms / 1000.0;
+    uint64_t dc = b.ri_cycles - a.ri_cycles;
+    uint64_t di = b.ri_instructions - a.ri_instructions;
+    uint64_t de = b.ri_energy_nj - a.ri_energy_nj;
+    uint64_t du = b.ri_user_time - a.ri_user_time;
+    uint64_t ds = b.ri_system_time - a.ri_system_time;
+    double mhz = (double)dc / dt / 1e6;
+    double ipc = dc ? (double)di / (double)dc : 0;
+    double watts = (double)de / dt / 1e9;
+    return [NSString stringWithFormat:
+        @"dt=%.3fs  dcycles=%llu  dinstr=%llu  IPC=%.3f\n"
+        @"  → 平均频率 ≈ %.1f MHz（dcycles/dt）\n"
+        @"  denergy=%llu nJ → %.3f W   duser=%.3fs dsys=%.3fs\n"
+        @"  total: cycles=%llu instr=%llu energy_nj=%llu phys=%llu ptime_u=%llu ptime_s=%llu",
+        dt, (unsigned long long)dc, (unsigned long long)di, ipc,
+        mhz, (unsigned long long)de, watts,
+        du / 1e9, ds / 1e9,
+        (unsigned long long)b.ri_cycles, (unsigned long long)b.ri_instructions,
+        (unsigned long long)b.ri_energy_nj, (unsigned long long)b.ri_phys_footprint,
+        (unsigned long long)b.ri_user_ptime, (unsigned long long)b.ri_system_ptime];
+}
+
 #pragma mark - View controller
 
 @interface PerfScopeViewController : UIViewController
@@ -950,6 +991,10 @@ static NSString *HexDump(NSData *d, uint64_t base)
     if ([path isEqualToString:@"/bulkend"]) {
         int rc = krw_kread_bulk_session_end();
         return [NSString stringWithFormat:@"bulk_session_end rc=%d last=%@", rc, krw_last_error() ?: @""];
+    }
+    if ([path isEqualToString:@"/rusage"] || [path isEqualToString:@"/freq"]) {
+        unsigned long ms = strtoul((q[@"ms"] ?: @"500").UTF8String, NULL, 0);
+        return RUsageDelta(ms);
     }
     if ([path isEqualToString:@"/kread"]) {
         uint64_t addr = strtoull((q[@"addr"] ?: @"0").UTF8String, NULL, 0);
