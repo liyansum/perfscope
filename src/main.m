@@ -154,7 +154,10 @@ static NSArray<NSString *> *ReadPowerSources(void)
         CFArrayRef items = blob ? list(blob) : NULL;
         NSArray *arr = items ? CFBridgingRelease(items) : @[];
         for (id item in arr) {
-            NSDictionary *d = (NSDictionary *)CFBridgingRelease(desc(blob, (__bridge CFTypeRef)item));
+            // IOPSGetPowerSourceDescription follows the Get rule (+0): do NOT
+            // transfer ownership to ARC — over-releasing it makes CFRelease(blob)
+            // die inside __CFArrayReleaseValues.
+            NSDictionary *d = (__bridge NSDictionary *)desc(blob, (__bridge CFTypeRef)item);
             [out addObject:[NSString stringWithFormat:@"PS: %@", DictBrief(d, 14)]];
         }
         if (blob) CFRelease(blob);
