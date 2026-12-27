@@ -843,7 +843,7 @@ static NSString *HexDump(NSData *d, uint64_t base)
         @"PerfScope HTTP control (127.0.0.1:8901)\n"
         @"  /ping\n  /status\n  /init\n  /snap\n  /probe\n"
         @"  /sysctl?name=hw.machine\n"
-        @"  /kread?addr=0xfffffff...&len=64[&slide=1]\n"
+        @"  /kread?addr=0xfffffff...&len=64[&slide=1]\n  /xpaci?val=0x...   /xpacd?val=0x...  (PAC strip 试验)\n"
         @"  /armwrite?ok=1    (启用 /kw，默认关)\n"
         @"  /kw?addr=0x...&val=0x...&size=1|2|4|8   (写内存并在回读)\n";
     if ([path isEqualToString:@"/info"]) {
@@ -869,6 +869,32 @@ static NSString *HexDump(NSData *d, uint64_t base)
         else
             [o appendString:@"layout unavailable\n"];
         return o;
+    }
+    if ([path isEqualToString:@"/reinit"]) {
+        int ds = krw_deinit();
+        self.krwReady = NO;
+        self.tokensReady = NO;
+        BOOL ok = [self ensureKrw];
+        return [NSString stringWithFormat:@"deinit=%d init=%s krwReady=%d last=%@",
+                ds, ok ? "ok" : "fail", self.krwReady ? 1 : 0, krw_last_error() ?: @""];
+    }
+    if ([path isEqualToString:@"/lasterr"])
+        return [NSString stringWithFormat:@"krw_is_ready=%d last=%@",
+                krw_is_ready() ? 1 : 0, krw_last_error() ?: @""];
+    if ([path isEqualToString:@"/xpaci"] || [path isEqualToString:@"/xpacd"]) {
+        NSString *vs = q[@"val"]; if (!vs.length) return @"usage: /xpaci?val=0x...";
+        uint64_t v = strtoull(vs.UTF8String, NULL, 0), a = v;
+        if ([path isEqualToString:@"/xpaci"]) {
+            register uint64_t x0 __asm__("x0") = a;
+            __asm__ volatile(".long 0xdac143e0" : "+r"(x0));   // XPACI X0
+            a = x0;
+            return [NSString stringWithFormat:@"xpaci 0x%llx -> 0x%llx", v, a];
+        } else {
+            register uint64_t x0 __asm__("x0") = a;
+            __asm__ volatile(".long 0xdac147e0" : "+r"(x0));   // XPACD X0
+            a = x0;
+            return [NSString stringWithFormat:@"xpacd 0x%llx -> 0x%llx", v, a];
+        }
     }
     if ([path isEqualToString:@"/status"])
         return [NSString stringWithFormat:@"krwReady=%d writeArmed=%d busy=%d hb=%lu",
@@ -922,8 +948,8 @@ static NSString *HexDump(NSData *d, uint64_t base)
         NSMutableData *d = [NSMutableData dataWithLength:len];
         int rc = krw_kreadbuf(addr, d.mutableBytes, len);
         if (rc != KRWStatusOK)
-            return [NSString stringWithFormat:@"kread 0x%llx len=%lu rc=%d errno=%d %s",
-                    addr, len, rc, errno, strerror(errno)];
+            return [NSString stringWithFormat:@"kread 0x%llx len=%lu rc=%d errno=%d %s last=%@",
+                    addr, len, rc, errno, strerror(errno), krw_last_error() ?: @""];
         return HexDump(d, addr);
     }
     if ([path isEqualToString:@"/kw"]) {
