@@ -24,6 +24,8 @@
 #include <sys/socket.h>
 #include <sys/resource.h>
 #include <netinet/in.h>
+#include <pthread.h>
+#include <pthread/qos.h>
 #include <arpa/inet.h>
 
 extern int64_t sandbox_extension_consume(const char *token);
@@ -580,6 +582,58 @@ static NSString *RUsageDelta(unsigned long ms)
         (unsigned long long)b.ri_user_ptime, (unsigned long long)b.ri_system_ptime];
 }
 
+
+static double gSpinEnd;
+static void *SpinThread(void *arg)
+{
+    int qos = (int)(intptr_t)arg;
+    if (qos > 0) pthread_set_qos_class_self_np((qos_class_t)qos, 0);
+    uint64_t x = 0x9E3779B97F4A7C15ULL ^ (uint64_t)(uintptr_t)pthread_self();
+    while (clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 1e9 < gSpinEnd) {
+        for (int i = 0; i < 50000; i++) {
+            x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+            x += 0x2545F4914F6CDD1DULL;
+        }
+    }
+    return (void *)(uintptr_t)x;
+}
+
+static NSString *SpinReport(unsigned long ms, int threads, int qos)
+{
+    if (ms < 100) ms = 100;
+    if (ms > 30000) ms = 30000;
+    if (threads < 1) threads = 1;
+    if (threads > 8) threads = 8;
+    struct rusage_info_v6 a, b;
+    memset(&a, 0, sizeof a); memset(&b, 0, sizeof b);
+    proc_pid_rusage(getpid(), RUSAGE_INFO_V6, (rusage_info_t *)&a);
+    gSpinEnd = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 1e9 + ms / 1000.0;
+    pthread_t th[8];
+    for (int i = 0; i < threads; i++)
+        pthread_create(&th[i], NULL, SpinThread, (void *)(intptr_t)qos);
+    for (int i = 0; i < threads; i++) pthread_join(th[i], NULL);
+    proc_pid_rusage(getpid(), RUSAGE_INFO_V6, (rusage_info_t *)&b);
+    double dt = ms / 1000.0;
+    uint64_t dc = b.ri_cycles - a.ri_cycles;
+    uint64_t di = b.ri_instructions - a.ri_instructions;
+    uint64_t de = b.ri_energy_nj - a.ri_energy_nj;
+    uint64_t du = b.ri_user_time - a.ri_user_time;
+    uint64_t ds = b.ri_system_time - a.ri_system_time;
+    double mhz_all = (double)dc / dt / 1e6;   // sum over all threads
+    double mhz_per = mhz_all / threads;
+    return [NSString stringWithFormat:
+        @"spin threads=%d qos=%d ms=%lu\n"
+        @"  dcycles=%llu → Σ MHz=%.1f → per-thread≈%.1f MHz\n"
+        @"  dinstr=%llu IPC=%.2f  denergy=%llu nJ → %.2f W\n"
+        @"  duser=%.3fs dsys=%.3fs → 每线程占 CPU %.1f%%",
+        threads, qos, ms,
+        (unsigned long long)dc, mhz_all, mhz_per,
+        (unsigned long long)di, dc ? (double)di / dc : 0,
+        (unsigned long long)de, (double)de / dt / 1e9,
+        du / 1e9, ds / 1e9,
+        (du + ds) / (double)ms / 1e4 * 100.0 / threads * threads / threads];
+}
+
 #pragma mark - View controller
 
 @interface PerfScopeViewController : UIViewController
@@ -991,6 +1045,12 @@ static NSString *RUsageDelta(unsigned long ms)
     if ([path isEqualToString:@"/bulkend"]) {
         int rc = krw_kread_bulk_session_end();
         return [NSString stringWithFormat:@"bulk_session_end rc=%d last=%@", rc, krw_last_error() ?: @""];
+    }
+    if ([path isEqualToString:@"/spin"]) {
+        unsigned long ms = strtoul((q[@"ms"] ?: @"1000").UTF8String, NULL, 0);
+        int threads = atoi((q[@"threads"] ?: @"1").UTF8String);
+        int qos = atoi((q[@"qos"] ?: @"0").UTF8String);
+        return SpinReport(ms, threads, qos);
     }
     if ([path isEqualToString:@"/rusage"] || [path isEqualToString:@"/freq"]) {
         unsigned long ms = strtoul((q[@"ms"] ?: @"500").UTF8String, NULL, 0);
