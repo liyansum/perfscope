@@ -785,6 +785,7 @@ static BOOL KRWChunkWrite(uint64_t addr, NSData *data, size_t *doneOut, NSString
 @property(nonatomic) int httpFd;
 @property(nonatomic) dispatch_source_t httpSrc;
 @property(nonatomic) BOOL writeArmed;
+@property(nonatomic) BOOL bulkReady;
 @property(nonatomic) NSMutableArray<NSString *> *inbox;
 @property(nonatomic) NSLock *logLock;
 @property(nonatomic) UILabel *status;
@@ -971,6 +972,13 @@ static BOOL KRWChunkWrite(uint64_t addr, NSData *data, size_t *doneOut, NSString
         [self log:[NSString stringWithFormat:@"sandbox token 获取失败: %@", failure ?: @"?"]];
     }
     self.krwReady = YES;
+    // Always open the bulk read session right after init: on this device the
+    // non-bulk read path (cleanReadAtAddress) writes the host_vm_info64 relay
+    // pointer through a zero+max sequence and has crashed (memmove NULL) when
+    // used. The bulk session keeps reads monotonic and fast.
+    int brc = krw_kread_bulk_session_begin();
+    self.bulkReady = (brc == KRWStatusOK);
+    [self log:[NSString stringWithFormat:@"bulk_session_begin rc=%d %@", brc, self.bulkReady ? @"✓" : (krw_last_error() ?: @"")]];
     return YES;
 }
 
@@ -1107,6 +1115,7 @@ static BOOL KRWChunkWrite(uint64_t addr, NSData *data, size_t *doneOut, NSString
         int ds = krw_deinit();
         self.krwReady = NO;
         self.tokensReady = NO;
+        self.bulkReady = NO;
         BOOL ok = [self ensureKrw];
         return [NSString stringWithFormat:@"deinit=%d init=%s krwReady=%d last=%@",
                 ds, ok ? "ok" : "fail", self.krwReady ? 1 : 0, krw_last_error() ?: @""];
@@ -1172,8 +1181,9 @@ static BOOL KRWChunkWrite(uint64_t addr, NSData *data, size_t *doneOut, NSString
                 addr, old, r0, rc, back, r1, (rc == 0 && back == val) ? @"✓" : @"✗"];
     }
     if ([path isEqualToString:@"/status"])
-        return [NSString stringWithFormat:@"krwReady=%d writeArmed=%d busy=%d hb=%lu",
-                self.krwReady ? 1 : 0, self.writeArmed ? 1 : 0, self.busy ? 1 : 0, (unsigned long)self.hb];
+        return [NSString stringWithFormat:@"krwReady=%d bulk=%d writeArmed=%d busy=%d hb=%lu",
+                self.krwReady ? 1 : 0, self.bulkReady ? 1 : 0, self.writeArmed ? 1 : 0,
+                self.busy ? 1 : 0, (unsigned long)self.hb];
     if ([path isEqualToString:@"/init"])
         return [self ensureKrw] ? @"krw ok" : @"krw fail";
     if ([path isEqualToString:@"/snap"]) {
@@ -1220,10 +1230,12 @@ static BOOL KRWChunkWrite(uint64_t addr, NSData *data, size_t *doneOut, NSString
     }
     if ([path isEqualToString:@"/bulkbegin"]) {
         int rc = krw_kread_bulk_session_begin();
+        self.bulkReady = (rc == KRWStatusOK);
         return [NSString stringWithFormat:@"bulk_session_begin rc=%d last=%@", rc, krw_last_error() ?: @""];
     }
     if ([path isEqualToString:@"/bulkend"]) {
         int rc = krw_kread_bulk_session_end();
+        self.bulkReady = NO;
         return [NSString stringWithFormat:@"bulk_session_end rc=%d last=%@", rc, krw_last_error() ?: @""];
     }
     if ([path isEqualToString:@"/spin"]) {
@@ -1333,23 +1345,46 @@ static BOOL KRWChunkWrite(uint64_t addr, NSData *data, size_t *doneOut, NSString
         if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
         if ([q[@"slide"] isEqualToString:@"1"]) start += krw_info().kernelSlide;
         NSMutableString *o = [NSMutableString stringWithFormat:@"kfind pat=%@ start=0x%llx len=%lu\n", phex, start, len];
-        unsigned long hits = 0, off = 0;
-        const size_t CH = 64;
-        while (off < len && hits < maxhits) {
-            size_t want = MIN((unsigned long)CH, len - off);
-            size_t done = 0; NSString *err = nil;
-            NSData *d = KRWChunkRead(start + off, want, &done, &err);
-            if (err) { [o appendFormat:@"  read err @0x%llx: %@\n", start + off, err]; break; }
-            const uint8_t *b = d.bytes;
-            for (size_t i = 0; i + pat.length <= d.length && hits < maxhits; i++) {
-                if (memcmp(b + i, pat.bytes, pat.length) == 0) {
-                    [o appendFormat:@"  hit 0x%llx\n", start + off + i];
-                    hits++;
+        unsigned long hits = 0;
+        // Forward-only 16-byte window scan: bulk-window retargets must be
+        // monotonic, otherwise the pointer goes through a transient zero
+        // (host_statistics64 relay) and can panic another thread.
+        uint64_t cur = start & ~0xFULL;
+        uint64_t endAddr = start + len;
+        size_t skip = (size_t)(start - cur);
+        NSMutableData *tail = [NSMutableData data];   // carry last pat.len-1 bytes
+        NSString *readErr = nil;
+        unsigned long windows = 0;
+        while (cur < endAddr) {
+            uint8_t win[16];
+            int rc = KRWReadRetry(cur, win, 16);
+            if (rc != KRWStatusOK) {
+                readErr = [NSString stringWithFormat:@"@0x%llx rc=%d %@", cur, rc, krw_last_error() ?: @""];
+                break;
+            }
+            windows++;
+            NSMutableData *join = [NSMutableData dataWithData:tail];
+            uint64_t base = cur - tail.length;
+            [join appendBytes:win length:16];
+            const uint8_t *jb = join.bytes;
+            for (size_t i = 0; i + pat.length <= join.length && hits < maxhits; i++) {
+                if (memcmp(jb + i, pat.bytes, pat.length) == 0) {
+                    uint64_t hb = base + i;
+                    if (hb >= start && hb + pat.length <= endAddr) {
+                        [o appendFormat:@"  hit 0x%llx\n", hb];
+                        hits++;
+                    }
                 }
             }
-            off += (want > pat.length ? want - pat.length + 1 : want);
-            if (!d.length) break;
+            NSUInteger keep = pat.length > 1 ? pat.length - 1 : 0;
+            if (join.length > keep)
+                tail = [[join subdataWithRange:NSMakeRange(join.length - keep, keep)] mutableCopy];
+            else tail = join;
+            (void)skip;
+            cur += 16;
         }
+        if (windows) [o appendFormat:@"windows=%lu ", windows];
+        if (readErr) [o appendFormat:@"read_err=%@ ", readErr];
         [o appendFormat:@"hits=%lu", hits];
         return o;
     }
