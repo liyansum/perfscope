@@ -1148,7 +1148,7 @@ static BOOL KRWChunkWrite(uint64_t addr, NSData *data, size_t *doneOut, NSString
         @"PerfScope HTTP control (127.0.0.1:8901)\n"
         @"  /ping\n  /status\n  /init\n  /snap\n  /probe\n"
         @"  /sysctl?name=hw.machine\n"
-        @"  /kread?addr=0xfffffff...&len=64[&slide=1]      (single, <=16B aligned)\n  /mread?addr=&len=&slide=1   (chunked 16B windows, retry)\n  /mwrite?addr=&hex=&slide=1  (RMW window write + verify; needs /armwrite)\n  /save?tag=&addr=&len=  /restore?tag=  /snaps\n  /ps   /kfind?pat=hex&start=&len=  /features\n  /bulkreset  (explicit end+begin; only after a "backward refused" message)\n  /quiesce?ms=3000  (drain ANE unload queue)\n  /bulkbegin  /bulkend  (16-byte bulk window fast reads, no ANE model load)\n  /xpaci?val=0x...   /xpacd?val=0x...\n"
+        @"  /kread?addr=0xfffffff...&len=64[&slide=1]      (single, <=16B aligned)\n  /mread?addr=&len=&slide=1   (chunked 16B windows, retry)\n  /mwrite?addr=&hex=&slide=1  (RMW window write + verify; needs /armwrite)\n  /save?tag=&addr=&len=  /restore?tag=  /snaps\n  /ps   /kfind?pat=hex&start=&len=  /features\n  /bulkreset  (explicit end+begin; only after a backward-refused message)\n  /quiesce?ms=3000  (drain ANE unload queue)\n  /bulkbegin  /bulkend  (16-byte bulk window fast reads, no ANE model load)\n  /xpaci?val=0x...   /xpacd?val=0x...\n"
         @"  /armwrite?ok=1    (启用 /kw，默认关)\n"
         @"  /kw?addr=0x...&val=0x...&size=1|2|4|8   (写内存并在回读)\n";
     if ([path isEqualToString:@"/info"]) {
