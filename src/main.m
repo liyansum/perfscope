@@ -634,6 +634,124 @@ static NSString *SpinReport(unsigned long ms, int threads, int qos)
         (du + ds) / (double)ms / 1e4 * 100.0 / threads * threads / threads];
 }
 
+
+#pragma mark - Kernel memory helpers (chunked, retry, snapshot)
+
+static NSMutableDictionary<NSString *, NSDictionary *> *SnapshotMap(void)
+{
+    static NSMutableDictionary *m;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ m = [NSMutableDictionary dictionary]; });
+    return m;
+}
+
+static NSString *SnapFilePath(NSString *tag)
+{
+    if (!tag.length || tag.length > 64) return nil;
+    NSCharacterSet *bad = [[NSCharacterSet characterSetWithCharactersInString:
+        @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"] invertedSet];
+    if ([tag rangeOfCharacterFromSet:bad].location != NSNotFound) return nil;
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    return [docs stringByAppendingPathComponent:[NSString stringWithFormat:@"snap_%@.bin", tag]];
+}
+
+static int KRWReadRetry(uint64_t addr, void *out, size_t len)
+{
+    int rc = KRWStatusOK;
+    for (int t = 1; t <= 3; t++) {
+        rc = krw_kreadbuf(addr, out, len);
+        if (rc == KRWStatusOK) return rc;
+        NSString *le = krw_last_error() ?: @"";
+        if (![le containsString:@"no ANE resources"] && ![le containsString:@"transient"]) return rc;
+        krw_transport_quiesce(4000);
+        usleep(300 * 1000);
+    }
+    return rc;
+}
+
+static int KRWWriteRetry(uint64_t addr, const void *in, size_t len)
+{
+    int rc = KRWStatusOK;
+    for (int t = 1; t <= 3; t++) {
+        rc = krw_kwritebuf(addr, in, len);
+        if (rc == KRWStatusOK) return rc;
+        NSString *le = krw_last_error() ?: @"";
+        if (![le containsString:@"no ANE resources"] && ![le containsString:@"transient"]) return rc;
+        krw_transport_quiesce(4000);
+        usleep(300 * 1000);
+    }
+    return rc;
+}
+
+// Reads len bytes at addr in 16-byte aligned windows (chunk size matches the
+// bulk window and the primitive alignment); fills `doneOut` with bytes read.
+static NSData *KRWChunkRead(uint64_t addr, size_t len, size_t *doneOut, NSString **errOut)
+{
+    NSMutableData *out = [NSMutableData dataWithLength:len];
+    size_t done = 0;
+    uint64_t cur = addr & ~0xFULL;
+    size_t skip = (size_t)(addr - cur);
+    NSString *err = nil;
+    while (done < len) {
+        uint8_t win[16];
+        memset(win, 0, sizeof win);
+        int rc = KRWReadRetry(cur, win, 16);
+        if (rc != KRWStatusOK) {
+            err = [NSString stringWithFormat:@"read 0x%llx rc=%d %@", cur, rc, krw_last_error() ?: @""];
+            break;
+        }
+        size_t take = MIN((size_t)16 - skip, len - done);
+        memcpy((uint8_t *)out.mutableBytes + done, win + skip, take);
+        done += take;
+        cur += 16;
+        skip = 0;
+    }
+    if (doneOut) *doneOut = done;
+    if (errOut) *errOut = err;
+    return [out subdataWithRange:NSMakeRange(0, done)];
+}
+
+// Read-modify-write 16-byte windows; verify by reading back after each write.
+static BOOL KRWChunkWrite(uint64_t addr, NSData *data, size_t *doneOut, NSString **detailOut)
+{
+    size_t len = data.length;
+    const uint8_t *src = data.bytes;
+    size_t done = 0;
+    uint64_t cur = addr & ~0xFULL;
+    size_t skip = (size_t)(addr - cur);
+    while (done < len) {
+        uint8_t win[16];
+        memset(win, 0, sizeof win);
+        int rc = KRWReadRetry(cur, win, 16);
+        if (rc != KRWStatusOK) {
+            if (detailOut) *detailOut = [NSString stringWithFormat:@"读窗口 0x%llx rc=%d %@", cur, rc, krw_last_error() ?: @""];
+            if (doneOut) *doneOut = done;
+            return NO;
+        }
+        size_t take = MIN((size_t)16 - skip, len - done);
+        memcpy(win + skip, src + done, take);
+        rc = KRWWriteRetry(cur, win, 16);
+        if (rc != KRWStatusOK) {
+            if (detailOut) *detailOut = [NSString stringWithFormat:@"写窗口 0x%llx rc=%d %@", cur, rc, krw_last_error() ?: @""];
+            if (doneOut) *doneOut = done;
+            return NO;
+        }
+        uint8_t back[16];
+        memset(back, 0, sizeof back);
+        rc = KRWReadRetry(cur, back, 16);
+        if (rc != KRWStatusOK || memcmp(back, win, 16) != 0) {
+            if (detailOut) *detailOut = [NSString stringWithFormat:@"回读不符 0x%llx rc=%d", cur, rc];
+            if (doneOut) *doneOut = done;
+            return NO;
+        }
+        done += take;
+        cur += 16;
+        skip = 0;
+    }
+    if (doneOut) *doneOut = done;
+    return YES;
+}
+
 #pragma mark - View controller
 
 @interface PerfScopeViewController : UIViewController
@@ -938,7 +1056,7 @@ static NSString *SpinReport(unsigned long ms, int threads, int qos)
         @"PerfScope HTTP control (127.0.0.1:8901)\n"
         @"  /ping\n  /status\n  /init\n  /snap\n  /probe\n"
         @"  /sysctl?name=hw.machine\n"
-        @"  /kread?addr=0xfffffff...&len=64[&slide=1]\n  /quiesce?ms=3000  (drain ANE unload queue)\n  /bulkbegin  /bulkend  (16-byte bulk window fast reads, no ANE model load)\n  /xpaci?val=0x...   /xpacd?val=0x...\n"
+        @"  /kread?addr=0xfffffff...&len=64[&slide=1]      (single, <=16B aligned)\n  /mread?addr=&len=&slide=1   (chunked 16B windows, retry)\n  /mwrite?addr=&hex=&slide=1  (RMW window write + verify; needs /armwrite)\n  /save?tag=&addr=&len=  /restore?tag=  /snaps\n  /ps   /kfind?pat=hex&start=&len=  /features\n  /quiesce?ms=3000  (drain ANE unload queue)\n  /bulkbegin  /bulkend  (16-byte bulk window fast reads, no ANE model load)\n  /xpaci?val=0x...   /xpacd?val=0x...\n"
         @"  /armwrite?ok=1    (启用 /kw，默认关)\n"
         @"  /kw?addr=0x...&val=0x...&size=1|2|4|8   (写内存并在回读)\n";
     if ([path isEqualToString:@"/info"]) {
@@ -991,6 +1109,16 @@ static NSString *SpinReport(unsigned long ms, int threads, int qos)
             return [NSString stringWithFormat:@"xpacd 0x%llx -> 0x%llx", v, a];
         }
     }
+    if ([path isEqualToString:@"/features"]) return
+        @"implemented:\n"
+        @"  status info lasterr reinit quiesce bulkbegin bulkend armwrite sysctl snap probe\n"
+        @"  kread kw (<=16B aligned)  mread mwrite (chunked + RMW + verify)\n"
+        @"  save restore snaps  ps  rusage freq spin  xpaci xpacd\n"
+        @"planned (interfaces reserved, not implemented yet):\n"
+        @"  /kcall?fn=&a0..a7  — needs callable kernel primitive (not data-only krw)\n"
+        @"  /rc?proc=launchd   — RemoteCall session (TaskRop / thread_ro write, needs offsets)\n"
+        @"  /shell?cmd=        — root command proxy via launchd RemoteCall\n"
+        @"  /sptm              — SPTM/PTE probe & retype experiment namespace\n";
     if ([path isEqualToString:@"/status"])
         return [NSString stringWithFormat:@"krwReady=%d writeArmed=%d busy=%d hb=%lu",
                 self.krwReady ? 1 : 0, self.writeArmed ? 1 : 0, self.busy ? 1 : 0, (unsigned long)self.hb];
@@ -1056,6 +1184,158 @@ static NSString *SpinReport(unsigned long ms, int threads, int qos)
         unsigned long ms = strtoul((q[@"ms"] ?: @"500").UTF8String, NULL, 0);
         return RUsageDelta(ms);
     }
+    if ([path isEqualToString:@"/mread"]) {
+        uint64_t addr = strtoull((q[@"addr"] ?: @"0").UTF8String, NULL, 0);
+        unsigned long len = strtoul((q[@"len"] ?: @"64").UTF8String, NULL, 0);
+        if (!addr) return @"usage: /mread?addr=0x...&len=64[&slide=1] (16B-window chunked)";
+        if (len == 0 || len > (1 << 20)) len = 64;
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        if ([q[@"slide"] isEqualToString:@"1"]) addr += krw_info().kernelSlide;
+        size_t done = 0; NSString *err = nil;
+        NSData *d = KRWChunkRead(addr, len, &done, &err);
+        NSString *head = [NSString stringWithFormat:@"mread 0x%llx len=%lu done=%zu%@\n",
+                          addr, len, done, err ? [NSString stringWithFormat:@" err=%@", err] : @""];
+        return [head stringByAppendingString:HexDump(d, addr)];
+    }
+    if ([path isEqualToString:@"/mwrite"]) {
+        if (!self.writeArmed) return @"write disabled: call /armwrite?ok=1 first";
+        uint64_t addr = strtoull((q[@"addr"] ?: @"0").UTF8String, NULL, 0);
+        NSString *hexs = q[@"hex"] ?: @"";
+        if (!addr || hexs.length < 2) return @"usage: /mwrite?addr=0x...&hex=001122..[&slide=1]";
+        NSMutableData *data = [NSMutableData data];
+        const char *h = hexs.UTF8String;
+        size_t hn = strlen(h);
+        for (size_t i = 0; i + 1 < hn; i += 2) {
+            char duo[3] = { h[i], h[i+1], 0 };
+            unsigned v = 0;
+            if (sscanf(duo, "%2x", &v) != 1) return @"bad hex";
+            uint8_t b = (uint8_t)v;
+            [data appendBytes:&b length:1];
+        }
+        if (data.length > (1 << 20)) return @"too big (>1MiB)";
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        if ([q[@"slide"] isEqualToString:@"1"]) addr += krw_info().kernelSlide;
+        size_t done = 0; NSString *det = nil;
+        BOOL ok = KRWChunkWrite(addr, data, &done, &det);
+        return [NSString stringWithFormat:@"mwrite 0x%llx len=%lu done=%zu %@%@",
+                addr, (unsigned long)data.length, done, ok ? @"ok ✓" : @"FAIL",
+                det ? [NSString stringWithFormat:@" (%@)", det] : @""];
+    }
+    if ([path isEqualToString:@"/save"]) {
+        NSString *tag = q[@"tag"] ?: @"";
+        uint64_t addr = strtoull((q[@"addr"] ?: @"0").UTF8String, NULL, 0);
+        unsigned long len = strtoul((q[@"len"] ?: @"16").UTF8String, NULL, 0);
+        if (!tag.length || !addr || !len || len > (1 << 20)) return @"usage: /save?tag=name&addr=0x...&len=64[&slide=1]";
+        if (!SnapFilePath(tag)) return @"bad tag";
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        if ([q[@"slide"] isEqualToString:@"1"]) addr += krw_info().kernelSlide;
+        size_t done = 0; NSString *err = nil;
+        NSData *d = KRWChunkRead(addr, len, &done, &err);
+        if (err) return [NSString stringWithFormat:@"save 读失败: %@", err];
+        SnapshotMap()[tag] = @{ @"addr": @(addr), @"data": d };
+        NSString *fp = SnapFilePath(tag);
+        NSMutableData *file = [NSMutableData dataWithBytes:&addr length:8];
+        [file appendData:d];
+        BOOL wok = [file writeToFile:fp atomically:YES];
+        return [NSString stringWithFormat:@"saved tag=%@ addr=0x%llx len=%zu file=%@ ok=%d",
+                tag, addr, done, fp.lastPathComponent, wok];
+    }
+    if ([path isEqualToString:@"/restore"]) {
+        NSString *tag = q[@"tag"] ?: @"";
+        NSDictionary *snap = SnapshotMap()[tag];
+        if (!snap) {
+            NSString *fp = SnapFilePath(tag);
+            NSData *fd = fp ? [NSData dataWithContentsOfFile:fp] : nil;
+            if (fd.length >= 8) {
+                uint64_t a = 0; memcpy(&a, fd.bytes, 8);
+                snap = @{ @"addr": @(a), @"data": [fd subdataWithRange:NSMakeRange(8, fd.length - 8)] };
+                SnapshotMap()[tag] = snap;
+            }
+        }
+        if (!snap) return [NSString stringWithFormat:@"no snapshot '%@'", tag];
+        if (!self.writeArmed) return @"write disabled: call /armwrite?ok=1 first";
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        size_t done = 0; NSString *det = nil;
+        BOOL ok = KRWChunkWrite([snap[@"addr"] unsignedLongLongValue], snap[@"data"], &done, &det);
+        return [NSString stringWithFormat:@"restore tag=%@ addr=0x%llx len=%lu done=%zu %@%@",
+                tag, [snap[@"addr"] unsignedLongLongValue], (unsigned long)[snap[@"data"] length], done,
+                ok ? @"ok ✓" : @"FAIL", det ? [NSString stringWithFormat:@" (%@)", det] : @""];
+    }
+    if ([path isEqualToString:@"/snaps"]) {
+        return [NSString stringWithFormat:@"in-memory tags: %@", [SnapshotMap().allKeys componentsJoinedByString:@", "]];
+    }
+    if ([path isEqualToString:@"/kfind"]) {
+        NSString *phex = q[@"pat"] ?: @"";
+        uint64_t start = strtoull((q[@"start"] ?: @"0").UTF8String, NULL, 0);
+        unsigned long len = strtoul((q[@"len"] ?: @"4096").UTF8String, NULL, 0);
+        unsigned long maxhits = strtoul((q[@"max"] ?: @"8").UTF8String, NULL, 0);
+        if (!phex.length || !start || !len || len > (16 << 20)) return @"usage: /kfind?pat=hex&start=0x...&len=4096[&max=8][&slide=1]";
+        NSMutableData *pat = [NSMutableData data];
+        for (size_t i = 0; i + 1 < phex.length; i += 2) {
+            char duo[3] = { [phex characterAtIndex:i], [phex characterAtIndex:i+1], 0 };
+            unsigned v = 0; if (sscanf(duo, "%2x", &v) != 1) return @"bad pat";
+            uint8_t b = (uint8_t)v; [pat appendBytes:&b length:1];
+        }
+        if (pat.length == 0 || pat.length > 16) return @"pat 1..16 bytes";
+        if (maxhits == 0 || maxhits > 64) maxhits = 8;
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        if ([q[@"slide"] isEqualToString:@"1"]) start += krw_info().kernelSlide;
+        NSMutableString *o = [NSMutableString stringWithFormat:@"kfind pat=%@ start=0x%llx len=%lu\n", phex, start, len];
+        unsigned long hits = 0, off = 0;
+        const size_t CH = 64;
+        while (off < len && hits < maxhits) {
+            size_t want = MIN((unsigned long)CH, len - off);
+            size_t done = 0; NSString *err = nil;
+            NSData *d = KRWChunkRead(start + off, want, &done, &err);
+            if (err) { [o appendFormat:@"  read err @0x%llx: %@\n", start + off, err]; break; }
+            const uint8_t *b = d.bytes;
+            for (size_t i = 0; i + pat.length <= d.length && hits < maxhits; i++) {
+                if (memcmp(b + i, pat.bytes, pat.length) == 0) {
+                    [o appendFormat:@"  hit 0x%llx\n", start + off + i];
+                    hits++;
+                }
+            }
+            off += (want > pat.length ? want - pat.length + 1 : want);
+            if (!d.length) break;
+        }
+        [o appendFormat:@"hits=%lu", hits];
+        return o;
+    }
+    if ([path isEqualToString:@"/ps"]) {
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        KRWProcessLayout l; memset(&l, 0, sizeof l);
+        if (!krw_process_layout(&l)) return @"no process layout";
+        uint64_t slide = krw_info().kernelSlide;
+        uint64_t headAddr = l.allproc + slide;
+        uint64_t p = 0;
+        if (KRWReadRetry(headAddr, &p, 8) != KRWStatusOK) return @"allproc read failed";
+        NSMutableString *o = [NSMutableString stringWithString:@"pid\tproc\tname(guess@+0x57d)\n"];
+        int n = 0;
+        while (p && n < 300) {
+            int32_t pid = 0;
+            if (KRWReadRetry(p + l.procPidOffset, &pid, 4) != KRWStatusOK) break;
+            char nm[32]; memset(nm, 0, sizeof nm);
+            NSString *name = @"?";
+            if (KRWReadRetry(p + 0x57d, nm, 31) == KRWStatusOK) {
+                nm[31] = 0;
+                BOOL pr = YES;
+                for (int i = 0; i < 31 && nm[i]; i++)
+                    if ((unsigned char)nm[i] < 0x20 || (unsigned char)nm[i] > 0x7e) { pr = NO; break; }
+                if (pr && nm[0]) name = [NSString stringWithUTF8String:nm] ?: @"?";
+            }
+            [o appendFormat:@"%d\t0x%llx\t%@\n", pid, p, name];
+            n++;
+            uint64_t nxt = 0;
+            if (KRWReadRetry(p, &nxt, 8) != KRWStatusOK) break;
+            if (nxt == p || nxt == headAddr) break;
+            p = nxt;
+        }
+        [o appendFormat:@"total=%d", n];
+        return o;
+    }
+    if ([path isEqualToString:@"/kcall"] || [path isEqualToString:@"/rc"] ||
+        [path isEqualToString:@"/shell"] || [path isEqualToString:@"/sptm"])
+        return @"reserved: not implemented in data-only krw build (see /features)";
     if ([path isEqualToString:@"/kread"]) {
         uint64_t addr = strtoull((q[@"addr"] ?: @"0").UTF8String, NULL, 0);
         unsigned long len = strtoul((q[@"len"] ?: @"64").UTF8String, NULL, 0);
