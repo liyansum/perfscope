@@ -958,60 +958,118 @@ static NSData *PFHTTPFetch(NSString *urlstr)
     return [all subdataWithRange:NSMakeRange(hl, all.length - hl)];
 }
 
-static NSString *PFFontOp(NSString *op, NSDictionary<NSString *, NSString *> *q)
+// ---- font VFS overwrite v16: split ops (no kernel reads in app; iSH drives) ----
+static int gFontFd = -1;
+static void *gFontMap = MAP_FAILED;
+static off_t gFontSize = 0;
+
+static void PFFontClose(void)
+{
+    if (gFontMap != MAP_FAILED && gFontSize > 0) munmap(gFontMap, (size_t)gFontSize);
+    gFontMap = MAP_FAILED;
+    if (gFontFd >= 0) close(gFontFd);
+    gFontFd = -1;
+    gFontSize = 0;
+}
+
+static NSString *PFFontOp2(NSString *op, NSDictionary<NSString *, NSString *> *q)
 {
     NSString *path = @"/System/Library/Fonts/Core/SFUI.ttf";
     NSMutableString *o = [NSMutableString string];
-    int fd = open(path.UTF8String, O_RDONLY);
-    if (fd < 0) return [NSString stringWithFormat:@"open %@ errno=%d %s", path, errno, strerror(errno)];
-    off_t sz = lseek(fd, 0, SEEK_END);
-    [o appendFormat:@"font %@ size=%lld (0x%llx)\n", path, (long long)sz, (unsigned long long)sz];
-    if ([op isEqualToString:@"status"]) { close(fd); return o; }
 
-    void *m = mmap((void *)0x100000000ULL, (size_t)sz, PROT_READ, MAP_SHARED, fd, 0);
-    if (m == MAP_FAILED) {
-        [o appendFormat:@"mmap failed errno=%d %s", errno, strerror(errno)];
-        close(fd); return o;
+    if ([op isEqualToString:@"status"]) {
+        int fd = open(path.UTF8String, O_RDONLY);
+        if (fd < 0) return [NSString stringWithFormat:@"open %@ errno=%d %s", path, errno, strerror(errno)];
+        off_t sz = lseek(fd, 0, SEEK_END);
+        close(fd);
+        return [NSString stringWithFormat:@"font %@ size=%lld (0x%llx)", path, (long long)sz, (unsigned long long)sz];
     }
-    [o appendFormat:@"mmap -> %p\n", m];
-
-    uint64_t vm = 0, st = 0, en = 0;
-    uint64_t e = PFFindEntry((uint64_t)m, &vm, &st, &en);
-    if (!e) { [o appendString:@"vm_map entry NOT found"]; munmap(m, (size_t)sz); close(fd); return o; }
-    uint32_t fl = 0;
-    PFRead32(e + 0x38, &fl);
-    [o appendFormat:@"entry=0x%llx vm_map=0x%llx start=0x%llx end=0x%llx flags=0x%x prot=%u maxprot=%u\n",
-     e, vm, st, en, fl, (fl >> 4) & 7, (fl >> 8) & 0xf];
-
-    if ([op isEqualToString:@"probe"]) { munmap(m, (size_t)sz); close(fd); return o; }
-
-    if ([op isEqualToString:@"apply"]) {
-        NSString *url = q[@"url"];
-        NSData *font = nil;
-        if (url.length) font = PFHTTPFetch(url);
-        if (!font || !font.length) {
-            [o appendString:@"font fetch failed"];
-            munmap(m, (size_t)sz); close(fd); return o;
+    if ([op isEqualToString:@"mmap"]) {
+        PFFontClose();
+        gFontFd = open(path.UTF8String, O_RDONLY);
+        if (gFontFd < 0) return [NSString stringWithFormat:@"open errno=%d %s", errno, strerror(errno)];
+        gFontSize = lseek(gFontFd, 0, SEEK_END);
+        gFontMap = mmap((void *)0x100000000ULL, (size_t)gFontSize, PROT_READ, MAP_SHARED, gFontFd, 0);
+        if (gFontMap == MAP_FAILED) {
+            int e = errno; PFFontClose();
+            return [NSString stringWithFormat:@"mmap errno=%d %s", e, strerror(e)];
         }
-        [o appendFormat:@"font bytes=%lu\n", (unsigned long)font.length];
-        if ((off_t)font.length > sz) { [o appendString:@"font larger than SFUI.ttf — refuse"]; munmap(m,(size_t)sz); close(fd); return o; }
-        uint32_t nfl = (fl & ~0x70u) | (3u << 4);
-        nfl = (nfl & ~0xf00u) | (3u << 8);
-        int wrc = krw_kwritebuf(e + 0x38, &nfl, 4);
-        uint32_t chk = 0; PFRead32(e + 0x38, &chk);
-        [o appendFormat:@"patch flags 0x%x -> 0x%x (wrc=%d readback=0x%x)\n", fl, nfl, wrc, chk];
-        if (wrc != KRWStatusOK || chk != nfl) { munmap(m,(size_t)sz); close(fd); return o; }
-        memcpy(m, font.bytes, font.length);
-        if ((size_t)sz > font.length) memset((uint8_t *)m + font.length, 0, (size_t)sz - font.length);
-        // verify by plain read of the file (page cache)
-        uint8_t head[16]; memcpy(head, m, 16);
-        NSMutableString *hh = [NSMutableString string];
-        for (int i = 0; i < 16; i++) [hh appendFormat:@"%02x ", head[i]];
-        [o appendFormat:@"done. head16=%s\n", hh.UTF8String];
+        return [NSString stringWithFormat:@"mmap ok ptr=0x%llx size=%lld (0x%llx)",
+                (unsigned long long)(uintptr_t)gFontMap, (long long)gFontSize, (unsigned long long)gFontSize];
     }
-    munmap(m, (size_t)sz); close(fd);
-    return o;
+    if ([op isEqualToString:@"patch"]) {
+        if (gFontMap == MAP_FAILED) return @"call /font?op=mmap first";
+        uint64_t e = strtoull((q[@"entry"] ?: @"0").UTF8String, NULL, 0);
+        uint32_t nf = (uint32_t)strtoul((q[@"flags"] ?: @"0").UTF8String, NULL, 0);
+        if (!e || !nf) return @"usage: /font?op=patch&entry=0x...&flags=0x...";
+        uint32_t old = 0;
+        int r0 = krw_kreadbuf(e + 0x38, &old, 4);
+        int wrc = krw_kwritebuf(e + 0x38, &nf, 4);
+        uint32_t chk = 0;
+        int r1 = krw_kreadbuf(e + 0x38, &chk, 4);
+        return [NSString stringWithFormat:@"patch entry=0x%llx flags 0x%x -> 0x%x (r0=%d wrc=%d readback=0x%x r1=%d) %@",
+                e, old, nf, r0, wrc, chk, r1, (wrc == KRWStatusOK && chk == nf) ? @"✓" : @"✗"];
+    }
+    if ([op isEqualToString:@"copy"]) {
+        if (gFontMap == MAP_FAILED) return @"call /font?op=mmap first";
+        NSString *url = q[@"url"];
+        NSData *font = url.length ? PFHTTPFetch(url) : nil;
+        if (!font || !font.length) return @"font fetch failed";
+        if ((off_t)font.length > gFontSize)
+            return [NSString stringWithFormat:@"font %lu > SFUI.ttf %lld — refuse", (unsigned long)font.length, (long long)gFontSize];
+        memcpy(gFontMap, font.bytes, font.length);
+        if ((size_t)gFontSize > font.length)
+            memset((uint8_t *)gFontMap + font.length, 0, (size_t)gFontSize - font.length);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [[NSNotificationCenter defaultCenter] postNotificationName:@"PFFontCopied" object:nil];
+        });
+        uint8_t head[16]; memcpy(head, gFontMap, 16);
+        NSMutableString *hh = [NSMutableString string];
+        for (int i = 0; i < 16; i++) [hh appendFormat:@"%02x", head[i]];
+        return [NSString stringWithFormat:@"copy ok bytes=%lu zero_tail=%lld head16=%@",
+                (unsigned long)font.length, (long long)(gFontSize - (off_t)font.length), hh];
+    }
+    if ([op isEqualToString:@"unmap"]) { PFFontClose(); return @"unmapped"; }
+    if ([op isEqualToString:@"verify"]) {
+        int fd = open(path.UTF8String, O_RDONLY);
+        if (fd < 0) return [NSString stringWithFormat:@"open errno=%d", errno];
+        uint8_t b[32]; memset(b, 0, sizeof b);
+        ssize_t n = pread(fd, b, 32, 0);
+        close(fd);
+        NSMutableString *h = [NSMutableString string];
+        for (int i = 0; i < (n > 0 ? n : 0) && i < 32; i++) [h appendFormat:@"%02x", b[i]];
+        return [NSString stringWithFormat:@"verify n=%zd head32=%@", n, h];
+    }
+    return @"ops: status | mmap | patch&entry=&flags= | copy&url= | unmap | verify";
 }
+
+static NSString *TryRespring(void)
+{
+    void *h = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_NOW);
+    if (!h) h = dlopen("/System/Library/PrivateFrameworks/FrontBoardServices.framework/FrontBoardServices", RTLD_NOW);
+    Class action = NSClassFromString(@"SBSRelaunchAction");
+    Class service = NSClassFromString(@"FBSSystemService");
+    if (!action || !service) return [NSString stringWithFormat:@"respring: classes missing action=%p service=%p", action, service];
+    SEL mk = NSSelectorFromString(@"actionWithReason:options:targetURL:");
+    if (![action respondsToSelector:mk]) return @"respring: SBSRelaunchAction selector missing";
+    id (*fn)(Class, SEL, NSString *, NSDictionary *, NSURL *) = (void *)objc_msgSend;
+    id act = fn(action, mk, @"respring", @{}, nil);
+    if (!act) return @"respring: action nil";
+    id svc = fn(service, NSSelectorFromString(@"sharedService"), NULL, NULL, NULL);
+    if (!svc) return @"respring: no sharedService";
+    SEL send = NSSelectorFromString(@"sendActions:");
+    SEL send2 = NSSelectorFromString(@"sendActions:withResult:");
+    if ([svc respondsToSelector:send]) {
+        fn(svc, send, @[act], NULL, NULL);
+        return @"respring: sendActions sent";
+    }
+    if ([svc respondsToSelector:send2]) {
+        fn(svc, send2, @[act], NULL, NULL);
+        return @"respring: sendActions:withResult: sent";
+    }
+    return @"respring: sendActions selector missing";
+}
+
 
 #pragma mark - View controller
 
@@ -1103,6 +1161,7 @@ static NSString *PFFontOp(NSString *op, NSDictionary<NSString *, NSString *> *q)
         [self.probeButton.heightAnchor constraintEqualToConstant:40],
     ]];
     self.pumpTimer = [NSTimer scheduledTimerWithTimeInterval:0.2 target:self selector:@selector(pump) userInfo:nil repeats:YES];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(fontCopied:) name:@"PFFontCopied" object:nil];
     [self startHTTP];
 }
 
@@ -1157,6 +1216,13 @@ static NSString *PFFontOp(NSString *op, NSDictionary<NSString *, NSString *> *q)
             [self log:@"[runBlock 结束]"];
         });
     });
+}
+
+- (void)fontCopied:(NSNotification *)n
+{
+    (void)n;
+    self.output.font = [UIFont systemFontOfSize:13];
+    [self log:@"[font] copy done — 日志文字改用系统字体渲染（若字形仍是旧字体，需要 respring）"];
 }
 
 #pragma mark krw session
@@ -1792,10 +1858,13 @@ static NSString *PFFontOp(NSString *op, NSDictionary<NSString *, NSString *> *q)
     if ([path isEqualToString:@"/kcall"] || [path isEqualToString:@"/rc"] ||
         [path isEqualToString:@"/shell"] || [path isEqualToString:@"/sptm"])
         return @"reserved: not implemented in data-only krw build (see /features)";
+    if ([path isEqualToString:@"/respring"]) {
+        return TryRespring();
+    }
     if ([path isEqualToString:@"/font"]) {
         if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
         NSString *op = q[@"op"] ?: @"status";
-        return PFFontOp(op, q);
+        return PFFontOp2(op, q);
     }
     if ([path isEqualToString:@"/kread"]) {
         uint64_t addr = strtoull((q[@"addr"] ?: @"0").UTF8String, NULL, 0);
