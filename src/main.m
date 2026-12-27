@@ -843,9 +843,33 @@ static NSString *HexDump(NSData *d, uint64_t base)
         @"PerfScope HTTP control (127.0.0.1:8901)\n"
         @"  /ping\n  /status\n  /init\n  /snap\n  /probe\n"
         @"  /sysctl?name=hw.machine\n"
-        @"  /kread?addr=0xfffffff...&len=64\n"
+        @"  /kread?addr=0xfffffff...&len=64[&slide=1]\n"
         @"  /armwrite?ok=1    (启用 /kw，默认关)\n"
         @"  /kw?addr=0x...&val=0x...&size=1|2|4|8   (写内存并在回读)\n";
+    if ([path isEqualToString:@"/info"]) {
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        KRWInfo i = krw_info();
+        KRWProcessLayout l; memset(&l, 0, sizeof l);
+        BOOL haveLayout = krw_process_layout(&l);
+        NSMutableString *o = [NSMutableString stringWithFormat:
+            @"pid=%d uid=%d euid=%d\nkernelBase=0x%llx kernelSlide=0x%llx capabilities=0x%llx\n",
+            getpid(), getuid(), geteuid(),
+            (unsigned long long)i.kernelBase, (unsigned long long)i.kernelSlide,
+            (unsigned long long)i.capabilities];
+        [o appendFormat:@"readableBase=0x%llx readableSize=0x%llx primitiveReadSize=%zu sourceGuardSize=%zu bulkReadWindowSize=%zu\nreversibleScratchBase=0x%llx reversibleScratchSize=%zu\n",
+            (unsigned long long)i.readableBase, (unsigned long long)i.readableSize,
+            i.primitiveReadSize, i.sourceGuardSize, i.bulkReadWindowSize,
+            (unsigned long long)i.reversibleScratchBase, i.reversibleScratchSize];
+        if (haveLayout)
+            [o appendFormat:@"layout allproc=0x%llx allproc_slid=0x%llx procPid=0x%x procRO=0x%x procROCred=0x%x credLabel=0x%x labelSandbox=0x%x\n",
+                (unsigned long long)l.allproc,
+                (unsigned long long)(l.allproc + i.kernelSlide),
+                l.procPidOffset, l.procROOffset, l.procROCredOffset,
+                l.credLabelOffset, l.labelSandboxOffset];
+        else
+            [o appendString:@"layout unavailable\n"];
+        return o;
+    }
     if ([path isEqualToString:@"/status"])
         return [NSString stringWithFormat:@"krwReady=%d writeArmed=%d busy=%d hb=%lu",
                 self.krwReady ? 1 : 0, self.writeArmed ? 1 : 0, self.busy ? 1 : 0, (unsigned long)self.hb];
@@ -891,9 +915,10 @@ static NSString *HexDump(NSData *d, uint64_t base)
     if ([path isEqualToString:@"/kread"]) {
         uint64_t addr = strtoull((q[@"addr"] ?: @"0").UTF8String, NULL, 0);
         unsigned long len = strtoul((q[@"len"] ?: @"64").UTF8String, NULL, 0);
-        if (!addr) return @"usage: /kread?addr=0x...&len=64";
+        if (!addr) return @"usage: /kread?addr=0x...&len=64[&slide=1]";
         if (len == 0 || len > 4096) len = 64;
         if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        if ([q[@"slide"] isEqualToString:@"1"]) addr += krw_info().kernelSlide;
         NSMutableData *d = [NSMutableData dataWithLength:len];
         int rc = krw_kreadbuf(addr, d.mutableBytes, len);
         if (rc != KRWStatusOK)
@@ -909,6 +934,7 @@ static NSString *HexDump(NSData *d, uint64_t base)
         if (!addr) return @"usage: /kw?addr=0x...&val=0x...&size=8";
         if (size != 1 && size != 2 && size != 4 && size != 8) return @"size must be 1/2/4/8";
         if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        if ([q[@"slide"] isEqualToString:@"1"]) addr += krw_info().kernelSlide;
         uint8_t oldv[8] = {0}, newv[8] = {0};
         int r0 = krw_kreadbuf(addr, oldv, size);
         memcpy(newv, &val, size);
