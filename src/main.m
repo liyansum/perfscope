@@ -8,6 +8,7 @@
 //   - IOReport permission probe (CPU/GPU residency & energy)
 //   - IORegistry probe for CLPC / PMGR / PMP nodes
 
+#import <objc/message.h>
 #import "krw.h"
 #import "sandbox_token.h"
 
@@ -1052,7 +1053,7 @@ static NSString *TryRespring(void)
     if (!action || !service) return [NSString stringWithFormat:@"respring: classes missing action=%p service=%p", action, service];
     SEL mk = NSSelectorFromString(@"actionWithReason:options:targetURL:");
     if (![action respondsToSelector:mk]) return @"respring: SBSRelaunchAction selector missing";
-    id (*fn)(Class, SEL, NSString *, NSDictionary *, NSURL *) = (void *)objc_msgSend;
+    id (*fn)(Class, SEL, NSString *, NSDictionary *, NSURL *) = (id (*)(Class, SEL, NSString *, NSDictionary *, NSURL *))(void *)objc_msgSend;
     id act = fn(action, mk, @"respring", @{}, nil);
     if (!act) return @"respring: action nil";
     id svc = fn(service, NSSelectorFromString(@"sharedService"), NULL, NULL, NULL);
