@@ -346,10 +346,10 @@ static NSArray<NSString *> *IOReportProbe(void)
 
 #pragma mark - IORegistry enumeration (find CLPC / PMGR / PMP / cpu nodes)
 
-typedef kern_return_t (*IOMatchServicesFn)(mach_port_t, CFDictionaryRef, io_iterator_t *);
-typedef io_object_t (*IONextFn)(io_iterator_t);
-typedef kern_return_t (*IONameFn)(io_object_t, char *, size_t);
-typedef CFTypeRef (*IOCopyPropFn)(io_object_t, CFStringRef, CFAllocatorRef, uint32_t);
+typedef int (*IOMatchServicesFn)(uint32_t, CFDictionaryRef, uint32_t *);
+typedef uint32_t (*IONextFn)(uint32_t);
+typedef int (*IONameFn)(uint32_t, char *, size_t);
+typedef CFTypeRef (*IOCopyPropFn)(uint32_t, CFStringRef, CFAllocatorRef, uint32_t);
 
 static NSArray<NSString *> *RegistryProbe(void)
 {
@@ -362,16 +362,16 @@ static NSArray<NSString *> *RegistryProbe(void)
     IONextFn nextObj = (IONextFn)dlsym(h, "IOIteratorNext");
     IONameFn getName = (IONameFn)dlsym(h, "IORegistryEntryGetName");
     IOCopyPropFn copyProp = (IOCopyPropFn)dlsym(h, "IORegistryEntryCreateCFProperty");
-    int (*rel)(io_object_t) = dlsym(h, "IOObjectRelease");
+    int (*rel)(uint32_t) = dlsym(h, "IOObjectRelease");
     if (!matching || !getServices || !nextObj || !getName || !copyProp || !rel)
         return @[@"IORegistry 符号缺失"];
 
     CFMutableDictionaryRef m = matching("IOService");
-    io_iterator_t it = 0;
-    kern_return_t kr = m ? getServices(0, m, &it) : -1;
+    uint32_t it = 0;
+    int kr = m ? getServices(0, m, &it) : -1;
     if (kr != 0 || !it) return @[[NSString stringWithFormat:@"IOServiceGetMatchingServices kr=%d", kr]];
     int total = 0, hits = 0;
-    for (io_object_t o = nextObj(it); o; o = nextObj(it)) {
+    for (uint32_t o = nextObj(it); o; o = nextObj(it)) {
         total++;
         char nm[128] = {0};
         getName(o, nm, sizeof nm);
