@@ -20,6 +20,10 @@
 #include <string.h>
 #include <math.h>
 #include <unistd.h>
+#include <stdlib.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 
 extern int64_t sandbox_extension_consume(const char *token);
 
@@ -473,6 +477,68 @@ static NSArray<NSString *> *RegistryDetail(void)
     return out;
 }
 
+static NSObject *HidLock(void)
+{
+    static NSObject *l;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ l = [NSObject new]; });
+    return l;
+}
+
+static void SnapLines(NSMutableArray<NSString *> *L)
+{
+    @synchronized (HidLock()) {
+        [L addObject:@"\n==== 性能快照 ===="];
+        [L addObject:ReadLimitsBlock()];
+        [L addObject:@"\n-- 温度传感器 (HID 0xff00 usage5) --"];
+        NSString *err = nil;
+        NSArray<NSString *> *temps = HIDReadPage(@{@"PrimaryUsagePage": @0xff00, @"PrimaryUsage": @5}, 0xff00, 5, 15, &err);
+        if (!temps) [L addObject:[NSString stringWithFormat:@"HID 温度读取失败: %@", err ?: @"?"]];
+        else if (!temps.count) [L addObject:@"（无传感器/全为 NaN）"];
+        else [L addObjectsFromArray:temps];
+
+        [L addObject:@"\n-- 电源轨/充电 (HID 0xff08, usage2=A usage3=V) --"];
+        err = nil;
+        NSArray<NSString *> *rails = HIDReadPage(@{@"PrimaryUsagePage": @0xff08}, 0xff08, 0, 25, &err);
+        if (!rails) [L addObject:[NSString stringWithFormat:@"HID 电源轨读取失败: %@", err ?: @"?"]];
+        else if (!rails.count) [L addObject:@"（无电源轨传感器）"];
+        else [L addObjectsFromArray:rails];
+
+        [L addObject:@"\n-- 电池 / 适配器 (IOPS) --"];
+        [L addObjectsFromArray:ReadPowerSources()];
+        [L addObject:@"快照完成 ✓"];
+    }
+}
+
+static void ProbeLines(NSMutableArray<NSString *> *L)
+{
+    [L addObject:@"\n==== IOReport 探测 ===="];
+    [L addObjectsFromArray:IOReportProbe()];
+    [L addObject:@"\n==== IORegistry 探测 (CLPC/PMGR/PMP) ===="];
+    [L addObjectsFromArray:RegistryProbe()];
+    [L addObject:@"\n---- 节点属性 ----"];
+    [L addObjectsFromArray:RegistryDetail()];
+}
+
+static NSString *HexDump(NSData *d, uint64_t base)
+{
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    const uint8_t *p = d.bytes;
+    for (NSUInteger i = 0; i < d.length; i += 16) {
+        NSMutableString *hs = [NSMutableString string];
+        NSMutableString *as = [NSMutableString string];
+        for (NSUInteger j = 0; j < 16; j++) {
+            if (i + j < d.length) {
+                uint8_t b = p[i + j];
+                [hs appendFormat:@"%02x ", b];
+                [as appendFormat:@"%c", (b >= 0x20 && b < 0x7f) ? b : '.'];
+            } else { [hs appendString:@"   "]; [as appendString:@" "]; }
+        }
+        [lines addObject:[NSString stringWithFormat:@"%016llx  %@ %@", base + i, hs, as]];
+    }
+    return [lines componentsJoinedByString:@"\n"];
+}
+
 #pragma mark - View controller
 
 @interface PerfScopeViewController : UIViewController
@@ -483,6 +549,9 @@ static NSArray<NSString *> *RegistryDetail(void)
 @property(nonatomic) BOOL busy;
 @property(nonatomic) BOOL krwReady;
 @property(nonatomic) BOOL tokensReady;
+@property(nonatomic) int httpFd;
+@property(nonatomic) dispatch_source_t httpSrc;
+@property(nonatomic) BOOL writeArmed;
 @property(nonatomic) NSMutableArray<NSString *> *inbox;
 @property(nonatomic) NSLock *logLock;
 @property(nonatomic) UILabel *status;
@@ -559,6 +628,7 @@ static NSArray<NSString *> *RegistryDetail(void)
         [self.probeButton.heightAnchor constraintEqualToConstant:40],
     ]];
     self.pumpTimer = [NSTimer scheduledTimerWithTimeInterval:0.2 target:self selector:@selector(pump) userInfo:nil repeats:YES];
+    [self startHTTP];
 }
 
 #pragma mark logging (lock-protected inbox + 0.2s main-thread pump)
@@ -681,40 +751,174 @@ static NSArray<NSString *> *RegistryDetail(void)
 - (void)tapSnap
 {
     [self runBlock:^{
-        [self log:@"\n==== 性能快照 ===="];
-        [self log:[NSString stringWithFormat:@"%@", ReadLimitsBlock()]];
-
-        [self log:@"\n-- 温度传感器 (HID 0xff00 usage5) --"];
-        NSString *err = nil;
-        NSArray<NSString *> *temps = HIDReadPage(@{@"PrimaryUsagePage": @0xff00, @"PrimaryUsage": @5}, 0xff00, 5, 15, &err);
-        if (!temps) [self log:[NSString stringWithFormat:@"HID 温度读取失败: %@", err ?: @"?"]];
-        else if (!temps.count) [self log:@"（无传感器/全为 NaN）"];
-        else for (NSString *l in temps) [self log:l];
-
-        [self log:@"\n-- 电源轨/充电 (HID 0xff08, usage2=A usage3=V) --"];
-        err = nil;
-        NSArray<NSString *> *rails = HIDReadPage(@{@"PrimaryUsagePage": @0xff08}, 0xff08, 0, 25, &err);
-        if (!rails) [self log:[NSString stringWithFormat:@"HID 电源轨读取失败: %@", err ?: @"?"]];
-        else if (!rails.count) [self log:@"（无电源轨传感器）"];
-        else for (NSString *l in rails) [self log:l];
-
-        [self log:@"\n-- 电池 / 适配器 (IOPS) --"];
-        for (NSString *l in ReadPowerSources()) [self log:l];
-
-        [self log:@"快照完成 ✓"];
+        NSMutableArray<NSString *> *L = [NSMutableArray array];
+        SnapLines(L);
+        for (NSString *l in L) [self log:l];
     }];
 }
 
 - (void)tapProbe
 {
     [self runBlock:^{
-        [self log:@"\n==== IOReport 探测 ===="];
-        for (NSString *l in IOReportProbe()) [self log:l];
-        [self log:@"\n==== IORegistry 探测 (CLPC/PMGR/PMP) ===="];
-        for (NSString *l in RegistryProbe()) [self log:l];
-        [self log:@"\n---- 节点属性 ----"];
-        for (NSString *l in RegistryDetail()) [self log:l];
+        NSMutableArray<NSString *> *L = [NSMutableArray array];
+        ProbeLines(L);
+        for (NSString *l in L) [self log:l];
     }];
+}
+
+#pragma mark - HTTP control (127.0.0.1:8901)
+
+- (void)startHTTP
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) { [self log:@"HTTP: socket 失败"]; return; }
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    struct sockaddr_in a; memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(8901);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(fd, (struct sockaddr *)&a, sizeof a) != 0 || listen(fd, 16) != 0) {
+        [self log:[NSString stringWithFormat:@"HTTP: bind 127.0.0.1:8901 失败 errno=%d %s", errno, strerror(errno)]];
+        close(fd);
+        return;
+    }
+    self.httpFd = fd;
+    dispatch_queue_t hq = dispatch_queue_create("perfscope.http", DISPATCH_QUEUE_SERIAL);
+    dispatch_source_t src = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)fd, 0,
+                                                   dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
+    self.httpSrc = src;
+    __weak PerfScopeViewController *weakSelf = self;
+    dispatch_source_set_event_handler(src, ^{
+        PerfScopeViewController *me = weakSelf;
+        if (!me) return;
+        int c = accept(me.httpFd, NULL, NULL);
+        if (c >= 0) dispatch_async(hq, ^{ [me handleClient:c]; });
+    });
+    dispatch_resume(src);
+    [self log:@"HTTP 控制已监听 http://127.0.0.1:8901/ （iSH 里 curl http://127.0.0.1:8901/help）"];
+}
+
+- (void)handleClient:(int)fd
+{
+    char buf[8192];
+    ssize_t r = read(fd, buf, sizeof(buf) - 1);
+    if (r <= 0) { close(fd); return; }
+    buf[r] = 0;
+    NSString *req = [NSString stringWithUTF8String:buf] ?: @"";
+    NSString *first = [[req componentsSeparatedByString:@"\r\n"] firstObject] ?: @"";
+    NSArray<NSString *> *sp = [first componentsSeparatedByString:@" "];
+    NSString *target = sp.count >= 2 ? sp[1] : @"/";
+    NSRange qm = [target rangeOfString:@"?"];
+    NSString *path = qm.location == NSNotFound ? target : [target substringToIndex:qm.location];
+    NSMutableDictionary<NSString *, NSString *> *qargs = [NSMutableDictionary dictionary];
+    if (qm.location != NSNotFound) {
+        NSString *qs = [target substringFromIndex:qm.location + 1];
+        for (NSString *kv in [qs componentsSeparatedByString:@"&"]) {
+            NSRange eq = [kv rangeOfString:@"="];
+            if (eq.location == NSNotFound) { if (kv.length) qargs[kv] = @""; continue; }
+            NSString *k = [kv substringToIndex:eq.location];
+            NSString *v = [kv substringFromIndex:eq.location + 1];
+            NSString *dk = [k stringByRemovingPercentEncoding] ?: k;
+            NSString *dv = [v stringByRemovingPercentEncoding] ?: v;
+            qargs[dk] = dv;
+        }
+    }
+    NSString *body = [self route:path args:qargs];
+    NSData *bd = [body dataUsingEncoding:NSUTF8StringEncoding] ?: [NSData data];
+    NSString *hdr = [NSString stringWithFormat:
+        @"HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
+        @"Content-Length: %lu\r\nConnection: close\r\n\r\n", (unsigned long)bd.length];
+    NSData *hd = [hdr dataUsingEncoding:NSUTF8StringEncoding];
+    write(fd, hd.bytes, hd.length);
+    const uint8_t *p = bd.bytes; size_t left = bd.length;
+    while (left > 0) { ssize_t w = write(fd, p, left); if (w <= 0) break; p += w; left -= (size_t)w; }
+    close(fd);
+}
+
+- (NSString *)route:(NSString *)path args:(NSDictionary<NSString *, NSString *> *)q
+{
+    if ([path isEqualToString:@"/ping"]) return @"pong";
+    if ([path isEqualToString:@"/help"]) return
+        @"PerfScope HTTP control (127.0.0.1:8901)\n"
+        @"  /ping\n  /status\n  /init\n  /snap\n  /probe\n"
+        @"  /sysctl?name=hw.machine\n"
+        @"  /kread?addr=0xfffffff...&len=64\n"
+        @"  /armwrite?ok=1    (启用 /kw，默认关)\n"
+        @"  /kw?addr=0x...&val=0x...&size=1|2|4|8   (写内存并在回读)\n";
+    if ([path isEqualToString:@"/status"])
+        return [NSString stringWithFormat:@"krwReady=%d writeArmed=%d busy=%d hb=%lu",
+                self.krwReady ? 1 : 0, self.writeArmed ? 1 : 0, self.busy ? 1 : 0, (unsigned long)self.hb];
+    if ([path isEqualToString:@"/init"])
+        return [self ensureKrw] ? @"krw ok" : @"krw fail";
+    if ([path isEqualToString:@"/snap"]) {
+        NSMutableArray<NSString *> *L = [NSMutableArray array];
+        SnapLines(L);
+        return [L componentsJoinedByString:@"\n"];
+    }
+    if ([path isEqualToString:@"/probe"]) {
+        NSMutableArray<NSString *> *L = [NSMutableArray array];
+        ProbeLines(L);
+        return [L componentsJoinedByString:@"\n"];
+    }
+    if ([path isEqualToString:@"/armwrite"]) {
+        self.writeArmed = [q[@"ok"] isEqualToString:@"1"];
+        return self.writeArmed ? @"write ARMED (/kw 可用)" : @"write disarmed";
+    }
+    if ([path isEqualToString:@"/sysctl"]) {
+        NSString *name = q[@"name"];
+        if (!name.length) return @"usage: /sysctl?name=hw.machine";
+        size_t len = 0;
+        if (sysctlbyname(name.UTF8String, NULL, &len, NULL, 0) != 0)
+            return [NSString stringWithFormat:@"sysctl %@: errno=%d %s", name, errno, strerror(errno)];
+        if (len == 0) return [NSString stringWithFormat:@"sysctl %@: len=0", name];
+        if (len > 8192) return [NSString stringWithFormat:@"sysctl %@: len=%zu (too big)", name, len];
+        uint8_t *b = calloc(1, len);
+        if (sysctlbyname(name.UTF8String, b, &len, NULL, 0) != 0) {
+            int e = errno; free(b);
+            return [NSString stringWithFormat:@"sysctl %@ read: errno=%d %s", name, e, strerror(e)];
+        }
+        NSMutableString *o = [NSMutableString stringWithFormat:@"sysctl %@ len=%zu\nhex=%s", name, len, ""];
+        for (size_t i = 0; i < len; i++) [o appendFormat:@"%02x", b[i]];
+        if (len == 4) { uint32_t v; memcpy(&v, b, 4); [o appendFormat:@"\nu32=%u", v]; }
+        if (len == 8) { uint64_t v; memcpy(&v, b, 8); [o appendFormat:@"\nu64=%llu", v]; }
+        BOOL printable = YES;
+        for (size_t i = 0; i < len; i++) if (b[i] && (b[i] < 0x20 || b[i] > 0x7e)) { printable = NO; break; }
+        if (printable) [o appendFormat:@"\nstr=%s", (char *)b];
+        free(b);
+        return o;
+    }
+    if ([path isEqualToString:@"/kread"]) {
+        uint64_t addr = strtoull((q[@"addr"] ?: @"0").UTF8String, NULL, 0);
+        unsigned long len = strtoul((q[@"len"] ?: @"64").UTF8String, NULL, 0);
+        if (!addr) return @"usage: /kread?addr=0x...&len=64";
+        if (len == 0 || len > 4096) len = 64;
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        NSMutableData *d = [NSMutableData dataWithLength:len];
+        int rc = krw_kreadbuf(addr, d.mutableBytes, len);
+        if (rc != KRWStatusOK)
+            return [NSString stringWithFormat:@"kread 0x%llx len=%lu rc=%d errno=%d %s",
+                    addr, len, rc, errno, strerror(errno)];
+        return HexDump(d, addr);
+    }
+    if ([path isEqualToString:@"/kw"]) {
+        if (!self.writeArmed) return @"write disabled: call /armwrite?ok=1 first";
+        uint64_t addr = strtoull((q[@"addr"] ?: @"0").UTF8String, NULL, 0);
+        uint64_t val  = strtoull((q[@"val"] ?: @"0").UTF8String, NULL, 0);
+        unsigned long size = strtoul((q[@"size"] ?: @"8").UTF8String, NULL, 0);
+        if (!addr) return @"usage: /kw?addr=0x...&val=0x...&size=8";
+        if (size != 1 && size != 2 && size != 4 && size != 8) return @"size must be 1/2/4/8";
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        uint8_t oldv[8] = {0}, newv[8] = {0};
+        int r0 = krw_kreadbuf(addr, oldv, size);
+        memcpy(newv, &val, size);
+        int rc = krw_kwritebuf(addr, newv, size);
+        uint8_t back[8] = {0};
+        int r1 = krw_kreadbuf(addr, back, size);
+        return [NSString stringWithFormat:@"kw addr=0x%llx size=%lu val=0x%llx read_rc=%d old=%016llx write_rc=%d readback=%016llx",
+                addr, size, val, r0, *(uint64_t *)oldv, rc, *(uint64_t *)back];
+    }
+    return @"unknown endpoint; see /help";
 }
 
 @end
