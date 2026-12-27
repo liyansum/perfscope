@@ -675,6 +675,60 @@ static NSString *SnapFilePath(NSString *tag)
     return [docs stringByAppendingPathComponent:[NSString stringWithFormat:@"snap_%@.bin", tag]];
 }
 
+// ---- bulk-session discipline ---------------------------------------------
+// The bulk session retargets the host_vm_info64 data pointer.  A move to a
+// HIGHER address uses an atomic max store; a move to a LOWER address goes
+// through a transient zero and another process calling host_statistics64 in
+// that instant dies with memmove(dst, NULL) -> kernel panic.  So: only ever
+// move forward inside a session; when a lower address is needed, end the
+// session and begin a fresh one (fresh baseline).  The session is also
+// capped at 30 minutes / 262144 windows by Terminus, so renew it before that.
+static int KRWReadRetry(uint64_t addr, void *out, size_t len);
+static uint64_t gBulkCursor;          // last window start successfully read
+static uint64_t gBulkStartedMs;       // mach ms of current session begin
+static unsigned long gBulkWindows;    // windows consumed in this session
+static int gBulkRestarts;
+
+static uint64_t KRWNowMs(void)
+{
+    static mach_timebase_info_data_t tb;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ mach_timebase_info(&tb); });
+    return (uint64_t)(mach_absolute_time() * tb.numer / tb.denom / 1000000ULL);
+}
+
+static void KRWBulkRenew(NSString *why)
+{
+    int e = krw_kread_bulk_session_end();
+    int b = krw_kread_bulk_session_begin();
+    gBulkRestarts++;
+    gBulkCursor = 0;            // unknown fresh baseline: first read may go either way
+    gBulkStartedMs = KRWNowMs();
+    gBulkWindows = 0;
+    NSLog(@"[PerfScope] bulk renew (%@): end=%d begin=%d", why, e, b);
+}
+
+static int KRWSafeWindow(uint64_t win, uint8_t out16[16])
+{
+    if (!gBulkStartedMs) { gBulkStartedMs = KRWNowMs(); gBulkCursor = 0; gBulkWindows = 0; }
+    // renew before Terminus' own limits
+    if (KRWNowMs() - gBulkStartedMs > 20ULL * 60ULL * 1000ULL || gBulkWindows > 200000UL) {
+        KRWBulkRenew(@"age/window budget");
+    } else if (gBulkCursor && win < gBulkCursor) {
+        KRWBulkRenew(@"backward target");
+    }
+    int rc = KRWReadRetry(win, out16, 16);
+    if (rc != KRWStatusOK) {
+        NSString *le = krw_last_error() ?: @"";
+        if ([le containsString:@"bulk session"] || [le containsString:@"window limit"]) {
+            KRWBulkRenew(@"limit hit");
+            rc = KRWReadRetry(win, out16, 16);
+        }
+    }
+    if (rc == KRWStatusOK) { gBulkCursor = win; gBulkWindows++; }
+    return rc;
+}
+
 static int KRWReadRetry(uint64_t addr, void *out, size_t len)
 {
     int rc = KRWStatusOK;
@@ -715,7 +769,7 @@ static NSData *KRWChunkRead(uint64_t addr, size_t len, size_t *doneOut, NSString
     while (done < len) {
         uint8_t win[16];
         memset(win, 0, sizeof win);
-        int rc = KRWReadRetry(cur, win, 16);
+        int rc = KRWSafeWindow(cur, win);
         if (rc != KRWStatusOK) {
             err = [NSString stringWithFormat:@"read 0x%llx rc=%d %@", cur, rc, krw_last_error() ?: @""];
             break;
@@ -1181,9 +1235,12 @@ static BOOL KRWChunkWrite(uint64_t addr, NSData *data, size_t *doneOut, NSString
                 addr, old, r0, rc, back, r1, (rc == 0 && back == val) ? @"✓" : @"✗"];
     }
     if ([path isEqualToString:@"/status"])
-        return [NSString stringWithFormat:@"krwReady=%d bulk=%d writeArmed=%d busy=%d hb=%lu",
+        return [NSString stringWithFormat:@"krwReady=%d bulk=%d writeArmed=%d busy=%d hb=%lu "
+                @"cursor=0x%llx windows=%lu restarts=%d age_ms=%llu",
                 self.krwReady ? 1 : 0, self.bulkReady ? 1 : 0, self.writeArmed ? 1 : 0,
-                self.busy ? 1 : 0, (unsigned long)self.hb];
+                self.busy ? 1 : 0, (unsigned long)self.hb,
+                gBulkCursor, gBulkWindows, gBulkRestarts,
+                gBulkStartedMs ? (KRWNowMs() - gBulkStartedMs) : 0ULL];
     if ([path isEqualToString:@"/init"])
         return [self ensureKrw] ? @"krw ok" : @"krw fail";
     if ([path isEqualToString:@"/snap"]) {
@@ -1327,6 +1384,108 @@ static BOOL KRWChunkWrite(uint64_t addr, NSData *data, size_t *doneOut, NSString
     }
     if ([path isEqualToString:@"/snaps"]) {
         return [NSString stringWithFormat:@"in-memory tags: %@", [SnapshotMap().allKeys componentsJoinedByString:@", "]];
+    }
+    if ([path isEqualToString:@"/kfind"]) {
+        NSString *phex = q[@"pat"] ?: @"";
+        uint64_t start = strtoull((q[@"start"] ?: @"0").UTF8String, NULL, 0);
+        unsigned long len = strtoul((q[@"len"] ?: @"4096").UTF8String, NULL, 0);
+        unsigned long maxhits = strtoul((q[@"max"] ?: @"8").UTF8String, NULL, 0);
+        if (!phex.length || !start || !len || len > (64 << 20)) return @"usage: /kfind?pat=hex&start=0x...&len=4096[&max=8][&slide=1]";
+        NSMutableData *pat = [NSMutableData data];
+        for (size_t i = 0; i + 1 < phex.length; i += 2) {
+            char duo[3] = { [phex characterAtIndex:i], [phex characterAtIndex:i+1], 0 };
+            unsigned v = 0; if (sscanf(duo, "%2x", &v) != 1) return @"bad pat";
+            uint8_t b = (uint8_t)v; [pat appendBytes:&b length:1];
+        }
+        if (pat.length == 0 || pat.length > 64) return @"pat 1..64 bytes";
+        if (maxhits == 0 || maxhits > 256) maxhits = 8;
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        if ([q[@"slide"] isEqualToString:@"1"]) start += krw_info().kernelSlide;
+        NSMutableString *o = [NSMutableString stringWithFormat:@"kfind pat=%@ start=0x%llx len=%lu\n", phex, start, len];
+        unsigned long hits = 0;
+        // Forward-only 16-byte window scan: bulk-window retargets must be
+        // monotonic, otherwise the pointer goes through a transient zero
+        // (host_statistics64 relay) and can panic another thread.
+        uint64_t cur = start & ~0xFULL;
+        uint64_t endAddr = start + len;
+        size_t skip = (size_t)(start - cur);
+        NSMutableData *tail = [NSMutableData data];   // carry last pat.len-1 bytes
+        NSString *readErr = nil;
+        unsigned long windows = 0;
+        while (cur < endAddr) {
+            uint8_t win[16];
+            int rc = KRWReadRetry(cur, win, 16);
+            if (rc != KRWStatusOK) {
+                readErr = [NSString stringWithFormat:@"@0x%llx rc=%d %@", cur, rc, krw_last_error() ?: @""];
+                break;
+            }
+            windows++;
+            NSMutableData *join = [NSMutableData dataWithData:tail];
+            uint64_t base = cur - tail.length;
+            [join appendBytes:win length:16];
+            const uint8_t *jb = join.bytes;
+            for (size_t i = 0; i + pat.length <= join.length && hits < maxhits; i++) {
+                if (memcmp(jb + i, pat.bytes, pat.length) == 0) {
+                    uint64_t hb = base + i;
+                    if (hb >= start && hb + pat.length <= endAddr) {
+                        [o appendFormat:@"  hit 0x%llx\n", hb];
+                        hits++;
+                    }
+                }
+            }
+            NSUInteger keep = pat.length > 1 ? pat.length - 1 : 0;
+            if (join.length > keep)
+                tail = [[join subdataWithRange:NSMakeRange(join.length - keep, keep)] mutableCopy];
+            else tail = join;
+            (void)skip;
+            cur += 16;
+        }
+        if (windows) [o appendFormat:@"windows=%lu ", windows];
+        if (readErr) [o appendFormat:@"read_err=%@ ", readErr];
+        [o appendFormat:@"hits=%lu", hits];
+        return o;
+    }
+    if ([path isEqualToString:@"/ps"]) {
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        KRWProcessLayout l; memset(&l, 0, sizeof l);
+        if (!krw_process_layout(&l)) return @"no process layout";
+        uint64_t slide = krw_info().kernelSlide;
+        uint64_t headAddr = l.allproc + slide;
+        uint8_t headw[16]; memset(headw, 0, sizeof headw);
+        int hrc = KRWSafeWindow(headAddr & ~0xFULL, headw);
+        if (hrc != KRWStatusOK) return [NSString stringWithFormat:@"allproc read failed rc=%d %@", hrc, krw_last_error() ?: @""];
+        uint64_t p = 0; memcpy(&p, headw + (headAddr & 0xF), 8);
+        int want = q[@"pid"] ? atoi(q[@"pid"].UTF8String) : -1;
+        int lim = q[@"limit"] ? atoi(q[@"limit"].UTF8String) : 300;
+        if (lim <= 0 || lim > 2000) lim = 300;
+        NSMutableString *o = [NSMutableString stringWithString:@"pid\tproc\tcomm\tname\n"];
+        int n = 0, seen = 0;
+        while (p && n < lim && seen < 4000) {
+            seen++;
+            // ONE ascending 0x600-byte chunk per proc: pid@0x60, comm@0x55c,
+            // name@0x56d, le_next@0x00 — no backward jump inside a proc.
+            size_t done = 0; NSString *err = nil;
+            NSData *chunk = KRWChunkRead(p, 0x600, &done, &err);
+            if (err || done < 0x5b0) { [o appendFormat:@"read err at 0x%llx: %@ (done=%zu)", p, err ?: @"short", done]; break; }
+            const uint8_t *c = chunk.bytes;
+            int32_t pid = 0; memcpy(&pid, c + 0x60, 4);
+            NSString *comm = @"?";
+            const uint8_t *cb = c + 0x55c; size_t cl = strnlen((const char *)cb, 16);
+            if (cl) comm = [[NSString alloc] initWithBytes:cb length:cl encoding:NSUTF8StringEncoding] ?: @"?";
+            NSString *name = comm;
+            const uint8_t *nb = c + 0x56d; size_t nl = strnlen((const char *)nb, 32);
+            if (nl) name = [[NSString alloc] initWithBytes:nb length:nl encoding:NSUTF8StringEncoding] ?: comm;
+            if (want < 0 || pid == want) {
+                [o appendFormat:@"%d\t0x%llx\t%@\t%@\n", pid, p, comm, name];
+                n++;
+                if (want >= 0) break;
+            }
+            uint64_t nxt = 0; memcpy(&nxt, c, 8);
+            if (nxt == p || nxt == headAddr) break;
+            p = nxt;
+        }
+        [o appendFormat:@"total=%d scanned=%d bulk_restarts=%d", n, seen, gBulkRestarts];
+        return o;
     }
     if ([path isEqualToString:@"/kfind"]) {
         NSString *phex = q[@"pat"] ?: @"";
