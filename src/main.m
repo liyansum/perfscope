@@ -697,32 +697,42 @@ static uint64_t KRWNowMs(void)
     return (uint64_t)(mach_absolute_time() * tb.numer / tb.denom / 1000000ULL);
 }
 
-static void KRWBulkRenew(NSString *why)
+static NSString *gBulkBlockMsg;   // set when a read was refused (needs manual /bulkreset)
+
+// NOTE: on this device KRWCapabilityNoTargetZero is absent: any non-monotonic
+// write (including bulk session end/begin) passes through a transient zero of
+// the host_vm_info64 data pointer and can panic a host_statistics64 caller.
+// Therefore we never renew automatically.  A backward request fails and the
+// caller must issue /bulkreset explicitly (accepting that risk once).
+static void KRWBulkResetExplicit(void)
 {
-    int e = krw_kread_bulk_session_end();
-    int b = krw_kread_bulk_session_begin();
-    gBulkRestarts++;
-    gBulkCursor = 0;            // unknown fresh baseline: first read may go either way
+    krw_kread_bulk_session_end();
+    krw_kread_bulk_session_begin();
+    gBulkCursor = 0;
     gBulkStartedMs = KRWNowMs();
     gBulkWindows = 0;
-    NSLog(@"[PerfScope] bulk renew (%@): end=%d begin=%d", why, e, b);
+    gBulkRestarts++;
+    gBulkBlockMsg = nil;
 }
 
 static int KRWSafeWindow(uint64_t win, uint8_t out16[16])
 {
     if (!gBulkStartedMs) { gBulkStartedMs = KRWNowMs(); gBulkCursor = 0; gBulkWindows = 0; }
-    // renew before Terminus' own limits
+    if (gBulkCursor && win < gBulkCursor) {
+        gBulkBlockMsg = [NSString stringWithFormat:
+            @"bulk backward refused: cursor=0x%llx target=0x%llx → call /bulkreset then retry",
+            gBulkCursor, win];
+        return KRWStatusOutOfRange;
+    }
     if (KRWNowMs() - gBulkStartedMs > 20ULL * 60ULL * 1000ULL || gBulkWindows > 200000UL) {
-        KRWBulkRenew(@"age/window budget");
-    } else if (gBulkCursor && win < gBulkCursor) {
-        KRWBulkRenew(@"backward target");
+        gBulkBlockMsg = @"bulk session budget reached → call /bulkreset";
+        return KRWStatusOutOfRange;
     }
     int rc = KRWReadRetry(win, out16, 16);
     if (rc != KRWStatusOK) {
         NSString *le = krw_last_error() ?: @"";
         if ([le containsString:@"bulk session"] || [le containsString:@"window limit"]) {
-            KRWBulkRenew(@"limit hit");
-            rc = KRWReadRetry(win, out16, 16);
+            gBulkBlockMsg = [NSString stringWithFormat:@"%@ → call /bulkreset", le];
         }
     }
     if (rc == KRWStatusOK) { gBulkCursor = win; gBulkWindows++; }
@@ -1138,7 +1148,7 @@ static BOOL KRWChunkWrite(uint64_t addr, NSData *data, size_t *doneOut, NSString
         @"PerfScope HTTP control (127.0.0.1:8901)\n"
         @"  /ping\n  /status\n  /init\n  /snap\n  /probe\n"
         @"  /sysctl?name=hw.machine\n"
-        @"  /kread?addr=0xfffffff...&len=64[&slide=1]      (single, <=16B aligned)\n  /mread?addr=&len=&slide=1   (chunked 16B windows, retry)\n  /mwrite?addr=&hex=&slide=1  (RMW window write + verify; needs /armwrite)\n  /save?tag=&addr=&len=  /restore?tag=  /snaps\n  /ps   /kfind?pat=hex&start=&len=  /features\n  /quiesce?ms=3000  (drain ANE unload queue)\n  /bulkbegin  /bulkend  (16-byte bulk window fast reads, no ANE model load)\n  /xpaci?val=0x...   /xpacd?val=0x...\n"
+        @"  /kread?addr=0xfffffff...&len=64[&slide=1]      (single, <=16B aligned)\n  /mread?addr=&len=&slide=1   (chunked 16B windows, retry)\n  /mwrite?addr=&hex=&slide=1  (RMW window write + verify; needs /armwrite)\n  /save?tag=&addr=&len=  /restore?tag=  /snaps\n  /ps   /kfind?pat=hex&start=&len=  /features\n  /bulkreset  (explicit end+begin; only after a "backward refused" message)\n  /quiesce?ms=3000  (drain ANE unload queue)\n  /bulkbegin  /bulkend  (16-byte bulk window fast reads, no ANE model load)\n  /xpaci?val=0x...   /xpacd?val=0x...\n"
         @"  /armwrite?ok=1    (启用 /kw，默认关)\n"
         @"  /kw?addr=0x...&val=0x...&size=1|2|4|8   (写内存并在回读)\n";
     if ([path isEqualToString:@"/info"]) {
@@ -1284,6 +1294,10 @@ static BOOL KRWChunkWrite(uint64_t addr, NSData *data, size_t *doneOut, NSString
         uint32_t ms = (uint32_t)strtoul((q[@"ms"] ?: @"3000").UTF8String, NULL, 0);
         int rc = krw_transport_quiesce(ms);
         return [NSString stringWithFormat:@"quiesce ms=%u rc=%d last=%@", ms, rc, krw_last_error() ?: @""];
+    }
+    if ([path isEqualToString:@"/bulkreset"]) {
+        KRWBulkResetExplicit();
+        return @"bulk reset done (end+begin). cursor cleared.";
     }
     if ([path isEqualToString:@"/bulkbegin"]) {
         int rc = krw_kread_bulk_session_begin();
@@ -1466,7 +1480,10 @@ static BOOL KRWChunkWrite(uint64_t addr, NSData *data, size_t *doneOut, NSString
             // name@0x56d, le_next@0x00 — no backward jump inside a proc.
             size_t done = 0; NSString *err = nil;
             NSData *chunk = KRWChunkRead(p, 0x600, &done, &err);
-            if (err || done < 0x5b0) { [o appendFormat:@"read err at 0x%llx: %@ (done=%zu)", p, err ?: @"short", done]; break; }
+            if (err || done < 0x5b0) {
+                [o appendFormat:@"read err at 0x%llx: %@ (done=%zu) %@", p, err ?: @"short", done, gBulkBlockMsg ?: @""];
+                break;
+            }
             const uint8_t *c = chunk.bytes;
             int32_t pid = 0; memcpy(&pid, c + 0x60, 4);
             NSString *comm = @"?";
