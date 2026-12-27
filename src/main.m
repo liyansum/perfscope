@@ -102,7 +102,7 @@ static NSArray<NSString *> *HIDReadPage(NSDictionary *matching, int page, int us
         NSString *name = (NSString *)CFBridgingRelease(gHIDCopyProperty(svc, CFSTR("Product")));
         if (![name isKindOfClass:NSString.class]) name = @"?";
         NSNumber *locN = (NSNumber *)CFBridgingRelease(gHIDCopyProperty(svc, CFSTR("LocationID")));
-        NSString *key = HIDSMCKey(locN ? locN.uint32Value : 0);
+        NSString *key = HIDSMCKey(locN ? locN.unsignedIntValue : 0);
         CFTypeRef ev = gHIDCopyEvent(svc, eventType, 0, 0);
         if (!ev) continue;
         double v = gHIDGetFloat(ev, (int32_t)(eventType << 16));
@@ -284,7 +284,7 @@ static NSArray<NSString *> *RegistryProbe(void)
 
 @interface PerfScopeViewController : UIViewController
 @property(nonatomic) UITextView *output;
-@property(nonatomic) UIButton *initButton;
+@property(nonatomic) UIButton *krwInitButton;
 @property(nonatomic) UIButton *snapButton;
 @property(nonatomic) UIButton *probeButton;
 @property(nonatomic) BOOL busy;
@@ -328,21 +328,21 @@ static NSArray<NSString *> *RegistryProbe(void)
     self.output.text = [self header];
     self.pending = [NSMutableArray array];
 
-    self.initButton = [self mkButton:@"① 初始化内核 (Terminus krw)" sel:@selector(tapInit)];
+    self.krwInitButton = [self mkButton:@"① 初始化内核 (Terminus krw)" sel:@selector(tapInit)];
     self.snapButton = [self mkButton:@"② 读取性能快照（温度/电压/电流/电池/限频）" sel:@selector(tapSnap)];
     self.probeButton = [self mkButton:@"③ IOReport / CLPC·PMGR 探测" sel:@selector(tapProbe)];
 
-    for (UIView *v in @[self.output, self.initButton, self.snapButton, self.probeButton]) [self.view addSubview:v];
+    for (UIView *v in @[self.output, self.krwInitButton, self.snapButton, self.probeButton]) [self.view addSubview:v];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
         [self.output.topAnchor constraintEqualToAnchor:safe.topAnchor],
         [self.output.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:10],
         [self.output.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-10],
-        [self.output.bottomAnchor constraintEqualToAnchor:self.initButton.topAnchor],
-        [self.initButton.leadingAnchor constraintEqualToAnchor:self.output.leadingAnchor],
-        [self.initButton.trailingAnchor constraintEqualToAnchor:self.output.trailingAnchor],
-        [self.initButton.bottomAnchor constraintEqualToAnchor:self.snapButton.topAnchor constant:-6],
-        [self.initButton.heightAnchor constraintEqualToConstant:40],
+        [self.output.bottomAnchor constraintEqualToAnchor:self.krwInitButton.topAnchor],
+        [self.krwInitButton.leadingAnchor constraintEqualToAnchor:self.output.leadingAnchor],
+        [self.krwInitButton.trailingAnchor constraintEqualToAnchor:self.output.trailingAnchor],
+        [self.krwInitButton.bottomAnchor constraintEqualToAnchor:self.snapButton.topAnchor constant:-6],
+        [self.krwInitButton.heightAnchor constraintEqualToConstant:40],
         [self.snapButton.leadingAnchor constraintEqualToAnchor:self.output.leadingAnchor],
         [self.snapButton.trailingAnchor constraintEqualToAnchor:self.output.trailingAnchor],
         [self.snapButton.bottomAnchor constraintEqualToAnchor:self.probeButton.topAnchor constant:-6],
@@ -382,7 +382,7 @@ static NSArray<NSString *> *RegistryProbe(void)
 {
     dispatch_async(dispatch_get_main_queue(), ^{
         self.busy = b;
-        self.initButton.enabled = !b;
+        self.krwInitButton.enabled = !b;
         self.snapButton.enabled = !b;
         self.probeButton.enabled = !b;
     });
