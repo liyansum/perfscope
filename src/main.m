@@ -972,8 +972,8 @@ static NSString *HexDump(NSData *d, uint64_t base)
         if (rc != KRWStatusOK)
             return [NSString stringWithFormat:@"kread 0x%llx len=%lu rc=%d tries=%d errno=%d %s last=%@",
                     addr, len, rc, tries, errno, strerror(errno), krw_last_error() ?: @""];
-        return (tries > 1 ? [NSString stringWithFormat:@"(tries=%d)\n", tries] : @"") +
-               HexDump(d, addr);
+        NSString *hex = HexDump(d, addr);
+        return tries > 1 ? [NSString stringWithFormat:@"(tries=%d)\n%@", tries, hex] : hex;
     }
     if ([path isEqualToString:@"/kw"]) {
         if (!self.writeArmed) return @"write disabled: call /armwrite?ok=1 first";
