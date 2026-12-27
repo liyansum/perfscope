@@ -843,7 +843,7 @@ static NSString *HexDump(NSData *d, uint64_t base)
         @"PerfScope HTTP control (127.0.0.1:8901)\n"
         @"  /ping\n  /status\n  /init\n  /snap\n  /probe\n"
         @"  /sysctl?name=hw.machine\n"
-        @"  /kread?addr=0xfffffff...&len=64[&slide=1]\n  /xpaci?val=0x...   /xpacd?val=0x...  (PAC strip 试验)\n"
+        @"  /kread?addr=0xfffffff...&len=64[&slide=1]\n  /quiesce?ms=3000  (drain ANE unload queue)\n  /bulkbegin  /bulkend  (16-byte bulk window fast reads, no ANE model load)\n  /xpaci?val=0x...   /xpacd?val=0x...\n"
         @"  /armwrite?ok=1    (启用 /kw，默认关)\n"
         @"  /kw?addr=0x...&val=0x...&size=1|2|4|8   (写内存并在回读)\n";
     if ([path isEqualToString:@"/info"]) {
@@ -938,6 +938,19 @@ static NSString *HexDump(NSData *d, uint64_t base)
         free(b);
         return o;
     }
+    if ([path isEqualToString:@"/quiesce"]) {
+        uint32_t ms = (uint32_t)strtoul((q[@"ms"] ?: @"3000").UTF8String, NULL, 0);
+        int rc = krw_transport_quiesce(ms);
+        return [NSString stringWithFormat:@"quiesce ms=%u rc=%d last=%@", ms, rc, krw_last_error() ?: @""];
+    }
+    if ([path isEqualToString:@"/bulkbegin"]) {
+        int rc = krw_kread_bulk_session_begin();
+        return [NSString stringWithFormat:@"bulk_session_begin rc=%d last=%@", rc, krw_last_error() ?: @""];
+    }
+    if ([path isEqualToString:@"/bulkend"]) {
+        int rc = krw_kread_bulk_session_end();
+        return [NSString stringWithFormat:@"bulk_session_end rc=%d last=%@", rc, krw_last_error() ?: @""];
+    }
     if ([path isEqualToString:@"/kread"]) {
         uint64_t addr = strtoull((q[@"addr"] ?: @"0").UTF8String, NULL, 0);
         unsigned long len = strtoul((q[@"len"] ?: @"64").UTF8String, NULL, 0);
@@ -946,11 +959,21 @@ static NSString *HexDump(NSData *d, uint64_t base)
         if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
         if ([q[@"slide"] isEqualToString:@"1"]) addr += krw_info().kernelSlide;
         NSMutableData *d = [NSMutableData dataWithLength:len];
-        int rc = krw_kreadbuf(addr, d.mutableBytes, len);
+        int rc = KRWStatusOK;
+        int tries = 0;
+        for (tries = 1; tries <= 3; tries++) {
+            rc = krw_kreadbuf(addr, d.mutableBytes, len);
+            if (rc == KRWStatusOK) break;
+            NSString *le = krw_last_error() ?: @"";
+            if (![le containsString:@"no ANE resources"] && ![le containsString:@"transient"]) break;
+            krw_transport_quiesce(4000);
+            usleep(300 * 1000);
+        }
         if (rc != KRWStatusOK)
-            return [NSString stringWithFormat:@"kread 0x%llx len=%lu rc=%d errno=%d %s last=%@",
-                    addr, len, rc, errno, strerror(errno), krw_last_error() ?: @""];
-        return HexDump(d, addr);
+            return [NSString stringWithFormat:@"kread 0x%llx len=%lu rc=%d tries=%d errno=%d %s last=%@",
+                    addr, len, rc, tries, errno, strerror(errno), krw_last_error() ?: @""];
+        return (tries > 1 ? [NSString stringWithFormat:@"(tries=%d)\n", tries] : @"") +
+               HexDump(d, addr);
     }
     if ([path isEqualToString:@"/kw"]) {
         if (!self.writeArmed) return @"write disabled: call /armwrite?ok=1 first";
