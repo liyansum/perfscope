@@ -392,6 +392,87 @@ static NSArray<NSString *> *RegistryProbe(void)
     return out;
 }
 
+static NSString *BriefVal(id v)
+{
+    if ([v isKindOfClass:NSString.class]) {
+        NSString *t = (NSString *)v;
+        return t.length > 120 ? [[t substringToIndex:120] stringByAppendingString:@"…"] : t;
+    }
+    if ([v isKindOfClass:NSData.class]) {
+        NSData *d = (NSData *)v;
+        NSMutableString *b = [NSMutableString stringWithFormat:@"<data %lu B", (unsigned long)d.length];
+        NSUInteger n = MIN(d.length, (NSUInteger)96);
+        const uint8_t *px = d.bytes;
+        for (NSUInteger i = 0; i < n; i++) [b appendFormat:@"%02x", px[i]];
+        if (d.length > n) [b appendString:@"…"];
+        [b appendString:@">"];
+        return b;
+    }
+    if ([v isKindOfClass:NSArray.class]) {
+        NSArray *a = (NSArray *)v;
+        if (a.count <= 8) return [a description];
+        return [NSString stringWithFormat:@"<array %lu>", (unsigned long)a.count];
+    }
+    if ([v isKindOfClass:NSDictionary.class])
+        return [NSString stringWithFormat:@"<dict %lu>", (unsigned long)[(NSDictionary *)v count]];
+    if ([v isKindOfClass:NSNumber.class]) return [v description];
+    return [NSString stringWithFormat:@"<%@>", NSStringFromClass([v class]) ?: @"?"];
+}
+
+typedef CFTypeRef (*IOCopyProp2Fn)(uint32_t, CFStringRef, CFAllocatorRef, uint32_t);
+typedef int (*IOCopyPropsFn)(uint32_t, CFMutableDictionaryRef *, CFAllocatorRef, uint32_t);
+
+static NSArray<NSString *> *RegistryDetail(void)
+{
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    void *h = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
+    if (!h) return @[@"IOKit dlopen 失败"];
+    typedef CFMutableDictionaryRef (*MatchingFn)(const char *);
+    MatchingFn matching = (MatchingFn)dlsym(h, "IOServiceMatching");
+    int (*getServices)(uint32_t, CFDictionaryRef, uint32_t *) = dlsym(h, "IOServiceGetMatchingServices");
+    uint32_t (*nextObj)(uint32_t) = dlsym(h, "IOIteratorNext");
+    int (*getName)(uint32_t, char *, size_t) = dlsym(h, "IORegistryEntryGetName");
+    IOCopyProp2Fn copyProp = (IOCopyProp2Fn)dlsym(h, "IORegistryEntryCreateCFProperty");
+    IOCopyPropsFn copyProps = (IOCopyPropsFn)dlsym(h, "IORegistryEntryCreateCFProperties");
+    int (*rel)(uint32_t) = dlsym(h, "IOObjectRelease");
+    if (!matching || !getServices || !nextObj || !getName || !copyProp || !copyProps || !rel)
+        return @[@"IORegistry 符号缺失"];
+
+    NSSet<NSString *> *wantNames = [NSSet setWithObjects:
+        @"clpc", @"pmp", @"pmgr", @"cpus", @"cpu0", @"cpu1", @"cpu2", @"cpu3", @"cpu4", @"cpu5",
+        @"AppleCLPC", @"ApplePMPv2", @"ApplePMPFirmware", @"AppleT8120PMGR",
+        @"AppleSMCHighVoltageCharger", nil];
+    CFMutableDictionaryRef m = matching("IOService");
+    uint32_t it = 0;
+    if (!m || getServices(0, m, &it) != 0 || !it) return @[@"IOService 枚举失败"];
+    int found = 0;
+    for (uint32_t o = nextObj(it); o; o = nextObj(it)) {
+        char nm[128] = {0};
+        getName(o, nm, sizeof nm);
+        NSString *n = [NSString stringWithUTF8String:nm] ?: @"?";
+        CFMutableDictionaryRef pd = NULL;
+        int pr = copyProps(o, &pd, kCFAllocatorDefault, 0);
+        NSDictionary *d = (pr == 0 && pd) ? (NSDictionary *)CFBridgingRelease(pd) : nil;
+        NSString *cls = [d[@"IOClass"] isKindOfClass:NSString.class] ? d[@"IOClass"] : @"?";
+        if (![wantNames containsObject:n] && ![wantNames containsObject:cls]) { rel(o); continue; }
+        if (found < 40) {
+            [out addObject:[NSString stringWithFormat:@"—— %@ [%@] props=%lu", n, cls, (unsigned long)d.count]];
+            NSArray *keys = [d.allKeys sortedArrayUsingSelector:@selector(compare:)];
+            NSUInteger shown = 0;
+            for (id k in keys) {
+                if (shown >= 40) { [out addObject:@"     …"]; break; }
+                [out addObject:[NSString stringWithFormat:@"     %@ = %@", k, BriefVal(d[k])]];
+                shown++;
+            }
+            found++;
+        }
+        rel(o);
+    }
+    rel(it);
+    if (!found) [out addObject:@"未找到目标节点属性"];
+    return out;
+}
+
 #pragma mark - View controller
 
 @interface PerfScopeViewController : UIViewController
@@ -402,8 +483,11 @@ static NSArray<NSString *> *RegistryProbe(void)
 @property(nonatomic) BOOL busy;
 @property(nonatomic) BOOL krwReady;
 @property(nonatomic) BOOL tokensReady;
-@property(nonatomic) NSMutableArray<NSString *> *pending;
-@property(nonatomic) BOOL flushScheduled;
+@property(nonatomic) NSMutableArray<NSString *> *inbox;
+@property(nonatomic) NSLock *logLock;
+@property(nonatomic) UILabel *status;
+@property(nonatomic) NSTimer *pumpTimer;
+@property(nonatomic) NSUInteger hb;
 @end
 
 @implementation PerfScopeViewController
@@ -438,19 +522,29 @@ static NSArray<NSString *> *RegistryProbe(void)
     self.output.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
     self.output.editable = NO;
     self.output.text = [self header];
-    self.pending = [NSMutableArray array];
+    self.inbox = [NSMutableArray array];
+    self.logLock = [NSLock new];
 
     self.krwInitButton = [self mkButton:@"① 初始化内核 (Terminus krw)" sel:@selector(tapInit)];
     self.snapButton = [self mkButton:@"② 读取性能快照（温度/电压/电流/电池/限频）" sel:@selector(tapSnap)];
     self.probeButton = [self mkButton:@"③ IOReport / CLPC·PMGR 探测" sel:@selector(tapProbe)];
 
-    for (UIView *v in @[self.output, self.krwInitButton, self.snapButton, self.probeButton]) [self.view addSubview:v];
+    self.status = [UILabel new];
+    self.status.translatesAutoresizingMaskIntoConstraints = NO;
+    self.status.textColor = [UIColor colorWithWhite:0.65 alpha:1];
+    self.status.font = [UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular];
+    self.status.text = @"main活 0 · busy=0 · krw=0";
+    for (UIView *v in @[self.output, self.status, self.krwInitButton, self.snapButton, self.probeButton]) [self.view addSubview:v];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
         [self.output.topAnchor constraintEqualToAnchor:safe.topAnchor],
         [self.output.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:10],
         [self.output.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-10],
-        [self.output.bottomAnchor constraintEqualToAnchor:self.krwInitButton.topAnchor],
+        [self.output.bottomAnchor constraintEqualToAnchor:self.status.topAnchor],
+        [self.status.leadingAnchor constraintEqualToAnchor:self.output.leadingAnchor],
+        [self.status.trailingAnchor constraintEqualToAnchor:self.output.trailingAnchor],
+        [self.status.bottomAnchor constraintEqualToAnchor:self.krwInitButton.topAnchor constant:-4],
+        [self.status.heightAnchor constraintEqualToConstant:14],
         [self.krwInitButton.leadingAnchor constraintEqualToAnchor:self.output.leadingAnchor],
         [self.krwInitButton.trailingAnchor constraintEqualToAnchor:self.output.trailingAnchor],
         [self.krwInitButton.bottomAnchor constraintEqualToAnchor:self.snapButton.topAnchor constant:-6],
@@ -464,49 +558,59 @@ static NSArray<NSString *> *RegistryProbe(void)
         [self.probeButton.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-8],
         [self.probeButton.heightAnchor constraintEqualToConstant:40],
     ]];
+    self.pumpTimer = [NSTimer scheduledTimerWithTimeInterval:0.2 target:self selector:@selector(pump) userInfo:nil repeats:YES];
 }
 
-#pragma mark logging
-
-- (void)flush
-{
-    if (!self.pending.count) return;
-    self.output.text = [self.output.text stringByAppendingFormat:@"%@\n", [self.pending componentsJoinedByString:@"\n"]];
-    [self.pending removeAllObjects];
-    [self.output scrollRangeToVisible:NSMakeRange(self.output.text.length, 0)];
-}
+#pragma mark logging (lock-protected inbox + 0.2s main-thread pump)
 
 - (void)log:(NSString *)line
 {
     if (!line.length) return;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self.pending addObject:line];
-        if (self.flushScheduled) return;
-        self.flushScheduled = YES;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-            self.flushScheduled = NO;
-            [self flush];
-        });
-    });
+    [self.logLock lock];
+    [self.inbox addObject:line];
+    [self.logLock unlock];
 }
 
-- (void)setBusy:(BOOL)b
+- (void)pump
 {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        self.busy = b;
-        self.krwInitButton.enabled = !b;
-        self.snapButton.enabled = !b;
-        self.probeButton.enabled = !b;
-    });
+    NSArray<NSString *> *batch = nil;
+    [self.logLock lock];
+    if (self.inbox.count) {
+        batch = [self.inbox copy];
+        [self.inbox removeAllObjects];
+    }
+    [self.logLock unlock];
+    if (batch.count) {
+        self.output.text = [self.output.text stringByAppendingFormat:@"%@\n",
+                            [batch componentsJoinedByString:@"\n"]];
+        [self.output scrollRangeToVisible:NSMakeRange(self.output.text.length, 0)];
+    }
+    self.hb++;
+    self.status.text = [NSString stringWithFormat:@"main活 %lu · busy=%d · krw=%d · inbox=%lu",
+                        (unsigned long)self.hb, self.busy ? 1 : 0, self.krwReady ? 1 : 0,
+                        (unsigned long)batch.count];
+}
+
+- (void)updateButtons
+{
+    BOOL en = !self.busy;
+    self.krwInitButton.enabled = en;
+    self.snapButton.enabled = en;
+    self.probeButton.enabled = en;
 }
 
 - (void)runBlock:(void (^)(void))body
 {
     if (self.busy) return;
-    [self setBusy:YES];
+    self.busy = YES;
+    [self updateButtons];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         body();
-        [self setBusy:NO];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.busy = NO;
+            [self updateButtons];
+            [self log:@"[runBlock 结束]"];
+        });
     });
 }
 
@@ -608,6 +712,8 @@ static NSArray<NSString *> *RegistryProbe(void)
         for (NSString *l in IOReportProbe()) [self log:l];
         [self log:@"\n==== IORegistry 探测 (CLPC/PMGR/PMP) ===="];
         for (NSString *l in RegistryProbe()) [self log:l];
+        [self log:@"\n---- 节点属性 ----"];
+        for (NSString *l in RegistryDetail()) [self log:l];
     }];
 }
 
