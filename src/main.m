@@ -358,7 +358,7 @@ typedef uint32_t (*IONextFn)(uint32_t);
 typedef int (*IONameFn)(uint32_t, char *, size_t);
 typedef CFTypeRef (*IOCopyPropFn)(uint32_t, CFStringRef, CFAllocatorRef, uint32_t);
 
-static NSArray<NSString *> *RegistryProbe(void)
+static NSArray<NSString *> *RegistryProbeFiltered(NSString *filter, int maxList)
 {
     NSMutableArray<NSString *> *out = [NSMutableArray array];
     void *h = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
@@ -373,6 +373,12 @@ static NSArray<NSString *> *RegistryProbe(void)
     if (!matching || !getServices || !nextObj || !getName || !copyProp || !rel)
         return @[@"IORegistry 符号缺失"];
 
+    NSString *flt = (filter ?: @"clpc,pmgr,pmp,cpu,voltage,cltm,dvfs").lowercaseString;
+    NSMutableArray<NSString *> *tokens = [NSMutableArray array];
+    for (NSString *t in [flt componentsSeparatedByString:@","])
+        if (t.length) [tokens addObject:t];
+    if (maxList <= 0 || maxList > 500) maxList = 80;
+
     CFMutableDictionaryRef m = matching("IOService");
     uint32_t it = 0;
     int kr = m ? getServices(0, m, &it) : -1;
@@ -383,21 +389,24 @@ static NSArray<NSString *> *RegistryProbe(void)
         char nm[128] = {0};
         getName(o, nm, sizeof nm);
         NSString *n = [NSString stringWithUTF8String:nm] ?: @"?";
-        NSString *cls = (NSString *)CFBridgingRelease(copyProp(o, CFSTR("IOClass"), NULL, 0));
-        NSString *ln = n.lowercaseString;
-        BOOL hit = [ln containsString:@"clpc"] || [ln containsString:@"pmgr"] || [ln containsString:@"pmp"] ||
-                   [ln containsString:@"cpu"] || [ln containsString:@"voltage"] ||
-                   [ln containsString:@"cltm"] || [ln containsString:@"dvfs"];
-        if (hit && hits < 80) {
-            [out addObject:[NSString stringWithFormat:@"%@  [%@]", n, cls ?: @"?"]];
+        NSString *cls = (NSString *)CFBridgingRelease(copyProp(o, CFSTR("IOClass"), NULL, 0)) ?: @"?";
+        NSString *ln = n.lowercaseString, *lc = cls.lowercaseString;
+        BOOL hit = NO;
+        for (NSString *t in tokens)
+            if ([ln containsString:t] || [lc containsString:t]) { hit = YES; break; }
+        if (hit && hits < maxList) {
+            [out addObject:[NSString stringWithFormat:@"%@  [%@]", n, cls]];
             hits++;
         }
         if (rel) rel(o);
     }
     if (rel) rel(it);
-    [out insertObject:[NSString stringWithFormat:@"IOService total=%d matched(clpc/pmgr/pmp/cpu/voltage)=%d", total, hits] atIndex:0];
+    [out insertObject:[NSString stringWithFormat:@"IOService total=%d matched=%@ hits=%d (filter=%@)",
+                       total, filter ?: @"(default)", hits, filter ?: @"clpc,pmgr,pmp,cpu,voltage,cltm,dvfs"] atIndex:0];
     return out;
 }
+
+static NSArray<NSString *> *RegistryProbe(void) { return RegistryProbeFiltered(nil, 80); }
 
 static NSString *BriefVal(id v)
 {
@@ -429,7 +438,7 @@ static NSString *BriefVal(id v)
 typedef CFTypeRef (*IOCopyProp2Fn)(uint32_t, CFStringRef, CFAllocatorRef, uint32_t);
 typedef int (*IOCopyPropsFn)(uint32_t, CFMutableDictionaryRef *, CFAllocatorRef, uint32_t);
 
-static NSArray<NSString *> *RegistryDetail(void)
+static NSArray<NSString *> *RegistryDetailFiltered(NSString *filter, NSUInteger maxKeys, int maxObjs)
 {
     NSMutableArray<NSString *> *out = [NSMutableArray array];
     void *h = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
@@ -445,10 +454,12 @@ static NSArray<NSString *> *RegistryDetail(void)
     if (!matching || !getServices || !nextObj || !getName || !copyProp || !copyProps || !rel)
         return @[@"IORegistry 符号缺失"];
 
-    NSSet<NSString *> *wantNames = [NSSet setWithObjects:
-        @"clpc", @"pmp", @"pmgr", @"cpus", @"cpu0", @"cpu1", @"cpu2", @"cpu3", @"cpu4", @"cpu5",
-        @"AppleCLPC", @"ApplePMPv2", @"ApplePMPFirmware", @"AppleT8120PMGR",
-        @"AppleSMCHighVoltageCharger", nil];
+    NSString *flt = (filter ?: @"clpc,pmp,pmgr,cpus,cpu0,cpu1,cpu2,cpu3,cpu4,cpu5,AppleCLPC,ApplePMPv2,ApplePMPFirmware,AppleT8120PMGR,AppleSMCHighVoltageCharger").lowercaseString;
+    NSMutableArray<NSString *> *tokens = [NSMutableArray array];
+    for (NSString *t in [flt componentsSeparatedByString:@","])
+        if (t.length) [tokens addObject:t];
+    if (maxKeys == 0) maxKeys = 60;
+
     CFMutableDictionaryRef m = matching("IOService");
     uint32_t it = 0;
     if (!m || getServices(0, m, &it) != 0 || !it) return @[@"IOService 枚举失败"];
@@ -461,13 +472,17 @@ static NSArray<NSString *> *RegistryDetail(void)
         int pr = copyProps(o, &pd, kCFAllocatorDefault, 0);
         NSDictionary *d = (pr == 0 && pd) ? (NSDictionary *)CFBridgingRelease(pd) : nil;
         NSString *cls = [d[@"IOClass"] isKindOfClass:NSString.class] ? d[@"IOClass"] : @"?";
-        if (![wantNames containsObject:n] && ![wantNames containsObject:cls]) { rel(o); continue; }
-        if (found < 40) {
+        NSString *ln = n.lowercaseString, *lc = cls.lowercaseString;
+        BOOL hit = NO;
+        for (NSString *t in tokens)
+            if ([ln containsString:t] || [lc containsString:t]) { hit = YES; break; }
+        if (!hit) { rel(o); continue; }
+        if (found < maxObjs) {
             [out addObject:[NSString stringWithFormat:@"—— %@ [%@] props=%lu", n, cls, (unsigned long)d.count]];
             NSArray *keys = [d.allKeys sortedArrayUsingSelector:@selector(compare:)];
             NSUInteger shown = 0;
             for (id k in keys) {
-                if (shown >= 40) { [out addObject:@"     …"]; break; }
+                if (shown >= maxKeys) { [out addObject:@"     …"]; break; }
                 [out addObject:[NSString stringWithFormat:@"     %@ = %@", k, BriefVal(d[k])]];
                 shown++;
             }
@@ -476,8 +491,13 @@ static NSArray<NSString *> *RegistryDetail(void)
         rel(o);
     }
     rel(it);
-    if (!found) [out addObject:@"未找到目标节点属性"];
+    if (!found) [out addObject:@"未找到匹配节点属性"];
     return out;
+}
+
+static NSArray<NSString *> *RegistryDetail(void)
+{
+    return RegistryDetailFiltered(nil, 60, 40);
 }
 
 static NSObject *HidLock(void)
@@ -547,7 +567,7 @@ extern int proc_pid_rusage(int pid, int flavor, rusage_info_t *buffer);
 static NSString *RUsageDelta(unsigned long ms)
 {
     if (ms < 100) ms = 100;
-    if (ms > 20000) ms = 20000;
+    if (ms > 60000) ms = 60000;
     struct rusage_info_v6 a, b;
     memset(&a, 0, sizeof a); memset(&b, 0, sizeof b);
     errno = 0;
@@ -601,9 +621,9 @@ static void *SpinThread(void *arg)
 static NSString *SpinReport(unsigned long ms, int threads, int qos)
 {
     if (ms < 100) ms = 100;
-    if (ms > 30000) ms = 30000;
+    if (ms > 120000) ms = 120000;
     if (threads < 1) threads = 1;
-    if (threads > 8) threads = 8;
+    if (threads > 16) threads = 16;
     struct rusage_info_v6 a, b;
     memset(&a, 0, sizeof a); memset(&b, 0, sizeof b);
     proc_pid_rusage(getpid(), RUSAGE_INFO_V6, (rusage_info_t *)&a);
@@ -1119,6 +1139,38 @@ static BOOL KRWChunkWrite(uint64_t addr, NSData *data, size_t *doneOut, NSString
         @"  /rc?proc=launchd   — RemoteCall session (TaskRop / thread_ro write, needs offsets)\n"
         @"  /shell?cmd=        — root command proxy via launchd RemoteCall\n"
         @"  /sptm              — SPTM/PTE probe & retype experiment namespace\n";
+    if ([path isEqualToString:@"/reg"]) {
+        NSString *filter = q[@"filter"];
+        if ([q[@"props"] isEqualToString:@"1"]) {
+            NSUInteger mk = (NSUInteger)strtoul((q[@"maxkeys"] ?: @"60").UTF8String, NULL, 0);
+            int mo = atoi((q[@"max"] ?: @"20").UTF8String);
+            if (mo <= 0 || mo > 200) mo = 20;
+            return [RegistryDetailFiltered(filter, mk ?: 60, mo) componentsJoinedByString:@"\n"];
+        }
+        int ml = atoi((q[@"max"] ?: @"80").UTF8String);
+        return [RegistryProbeFiltered(filter, ml) componentsJoinedByString:@"\n"];
+    }
+    if ([path isEqualToString:@"/kread64"] || [path isEqualToString:@"/kwrite64"]) {
+        uint64_t addr = strtoull((q[@"addr"] ?: @"0").UTF8String, NULL, 0);
+        if (!addr) return @"usage: /kread64?addr=0x...[&slide=1] | /kwrite64?addr=&val=[&slide=1]";
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        if ([q[@"slide"] isEqualToString:@"1"]) addr += krw_info().kernelSlide;
+        if ([path isEqualToString:@"/kread64"]) {
+            uint64_t v = 0;
+            int rc = KRWReadRetry(addr, &v, 8);
+            return rc == KRWStatusOK ? [NSString stringWithFormat:@"0x%llx = 0x%016llx", addr, v]
+                                     : [NSString stringWithFormat:@"rc=%d last=%@", rc, krw_last_error() ?: @""];
+        }
+        if (!self.writeArmed) return @"write disabled: call /armwrite?ok=1 first";
+        uint64_t val = strtoull((q[@"val"] ?: @"0").UTF8String, NULL, 0);
+        uint64_t old = 0;
+        int r0 = KRWReadRetry(addr, &old, 8);
+        uint64_t nv = val;
+        int rc = KRWWriteRetry(addr, &nv, 8);
+        uint64_t back = 0; int r1 = KRWReadRetry(addr, &back, 8);
+        return [NSString stringWithFormat:@"@0x%llx old=0x%016llx(rc=%d) write=%d readback=0x%016llx(rc=%d) %@",
+                addr, old, r0, rc, back, r1, (rc == 0 && back == val) ? @"✓" : @"✗"];
+    }
     if ([path isEqualToString:@"/status"])
         return [NSString stringWithFormat:@"krwReady=%d writeArmed=%d busy=%d hb=%lu",
                 self.krwReady ? 1 : 0, self.writeArmed ? 1 : 0, self.busy ? 1 : 0, (unsigned long)self.hb];
@@ -1188,7 +1240,7 @@ static BOOL KRWChunkWrite(uint64_t addr, NSData *data, size_t *doneOut, NSString
         uint64_t addr = strtoull((q[@"addr"] ?: @"0").UTF8String, NULL, 0);
         unsigned long len = strtoul((q[@"len"] ?: @"64").UTF8String, NULL, 0);
         if (!addr) return @"usage: /mread?addr=0x...&len=64[&slide=1] (16B-window chunked)";
-        if (len == 0 || len > (1 << 20)) len = 64;
+        if (len == 0 || len > (4 << 20)) len = 64;
         if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
         if ([q[@"slide"] isEqualToString:@"1"]) addr += krw_info().kernelSlide;
         size_t done = 0; NSString *err = nil;
@@ -1269,15 +1321,15 @@ static BOOL KRWChunkWrite(uint64_t addr, NSData *data, size_t *doneOut, NSString
         uint64_t start = strtoull((q[@"start"] ?: @"0").UTF8String, NULL, 0);
         unsigned long len = strtoul((q[@"len"] ?: @"4096").UTF8String, NULL, 0);
         unsigned long maxhits = strtoul((q[@"max"] ?: @"8").UTF8String, NULL, 0);
-        if (!phex.length || !start || !len || len > (16 << 20)) return @"usage: /kfind?pat=hex&start=0x...&len=4096[&max=8][&slide=1]";
+        if (!phex.length || !start || !len || len > (64 << 20)) return @"usage: /kfind?pat=hex&start=0x...&len=4096[&max=8][&slide=1]";
         NSMutableData *pat = [NSMutableData data];
         for (size_t i = 0; i + 1 < phex.length; i += 2) {
             char duo[3] = { [phex characterAtIndex:i], [phex characterAtIndex:i+1], 0 };
             unsigned v = 0; if (sscanf(duo, "%2x", &v) != 1) return @"bad pat";
             uint8_t b = (uint8_t)v; [pat appendBytes:&b length:1];
         }
-        if (pat.length == 0 || pat.length > 16) return @"pat 1..16 bytes";
-        if (maxhits == 0 || maxhits > 64) maxhits = 8;
+        if (pat.length == 0 || pat.length > 64) return @"pat 1..64 bytes";
+        if (maxhits == 0 || maxhits > 256) maxhits = 8;
         if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
         if ([q[@"slide"] isEqualToString:@"1"]) start += krw_info().kernelSlide;
         NSMutableString *o = [NSMutableString stringWithFormat:@"kfind pat=%@ start=0x%llx len=%lu\n", phex, start, len];
@@ -1309,28 +1361,44 @@ static BOOL KRWChunkWrite(uint64_t addr, NSData *data, size_t *doneOut, NSString
         uint64_t headAddr = l.allproc + slide;
         uint64_t p = 0;
         if (KRWReadRetry(headAddr, &p, 8) != KRWStatusOK) return @"allproc read failed";
-        NSMutableString *o = [NSMutableString stringWithString:@"pid\tproc\tname(guess@+0x57d)\n"];
-        int n = 0;
-        while (p && n < 300) {
+        int want = q[@"pid"] ? atoi(q[@"pid"].UTF8String) : -1;
+        int lim = q[@"limit"] ? atoi(q[@"limit"].UTF8String) : 300;
+        if (lim <= 0 || lim > 2000) lim = 300;
+        NSMutableString *o = [NSMutableString stringWithString:@"pid\tproc\tcomm\tname\n"];
+        int n = 0, seen = 0;
+        while (p && n < lim && seen < 4000) {
+            seen++;
             int32_t pid = 0;
             if (KRWReadRetry(p + l.procPidOffset, &pid, 4) != KRWStatusOK) break;
-            char nm[32]; memset(nm, 0, sizeof nm);
-            NSString *name = @"?";
-            if (KRWReadRetry(p + 0x57d, nm, 31) == KRWStatusOK) {
-                nm[31] = 0;
-                BOOL pr = YES;
-                for (int i = 0; i < 31 && nm[i]; i++)
-                    if ((unsigned char)nm[i] < 0x20 || (unsigned char)nm[i] > 0x7e) { pr = NO; break; }
-                if (pr && nm[0]) name = [NSString stringWithUTF8String:nm] ?: @"?";
+            if (want >= 0 && pid != want) {
+                uint64_t nxt0 = 0;
+                if (KRWReadRetry(p, &nxt0, 8) != KRWStatusOK || nxt0 == p || nxt0 == headAddr) break;
+                p = nxt0; continue;
             }
-            [o appendFormat:@"%d\t0x%llx\t%@\n", pid, p, name];
+            size_t done = 0; NSString *err = nil;
+            NSData *dc = KRWChunkRead(p + 0x55c, 16, &done, &err);
+            NSString *comm = @"?";
+            if (dc.length) {
+                NSData *z = [dc subdataWithRange:NSMakeRange(0, MIN(dc.length, (NSUInteger)16))];
+                const uint8_t *b = z.bytes; NSUInteger k = 0;
+                while (k < z.length && b[k]) k++;
+                if (k) comm = [[NSString alloc] initWithBytes:b length:k encoding:NSUTF8StringEncoding] ?: @"?";
+            }
+            NSData *dn = KRWChunkRead(p + 0x56d, 32, &done, &err);
+            NSString *name = comm;
+            if (dn.length) {
+                const uint8_t *b = dn.bytes; NSUInteger k = 0;
+                while (k < dn.length && b[k]) k++;
+                if (k) name = [[NSString alloc] initWithBytes:b length:k encoding:NSUTF8StringEncoding] ?: comm;
+            }
+            [o appendFormat:@"%d\t0x%llx\t%@\t%@\n", pid, p, comm, name];
             n++;
             uint64_t nxt = 0;
             if (KRWReadRetry(p, &nxt, 8) != KRWStatusOK) break;
             if (nxt == p || nxt == headAddr) break;
             p = nxt;
         }
-        [o appendFormat:@"total=%d", n];
+        [o appendFormat:@"total=%d scanned=%d", n, seen];
         return o;
     }
     if ([path isEqualToString:@"/kcall"] || [path isEqualToString:@"/rc"] ||
@@ -1339,26 +1407,15 @@ static BOOL KRWChunkWrite(uint64_t addr, NSData *data, size_t *doneOut, NSString
     if ([path isEqualToString:@"/kread"]) {
         uint64_t addr = strtoull((q[@"addr"] ?: @"0").UTF8String, NULL, 0);
         unsigned long len = strtoul((q[@"len"] ?: @"64").UTF8String, NULL, 0);
-        if (!addr) return @"usage: /kread?addr=0x...&len=64[&slide=1]";
-        if (len == 0 || len > 4096) len = 64;
+        if (!addr) return @"usage: /kread?addr=0x...&len=64[&slide=1] (chunked 16B windows)";
+        if (len == 0 || len > (4 << 20)) len = 64;
         if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
         if ([q[@"slide"] isEqualToString:@"1"]) addr += krw_info().kernelSlide;
-        NSMutableData *d = [NSMutableData dataWithLength:len];
-        int rc = KRWStatusOK;
-        int tries = 0;
-        for (tries = 1; tries <= 3; tries++) {
-            rc = krw_kreadbuf(addr, d.mutableBytes, len);
-            if (rc == KRWStatusOK) break;
-            NSString *le = krw_last_error() ?: @"";
-            if (![le containsString:@"no ANE resources"] && ![le containsString:@"transient"]) break;
-            krw_transport_quiesce(4000);
-            usleep(300 * 1000);
-        }
-        if (rc != KRWStatusOK)
-            return [NSString stringWithFormat:@"kread 0x%llx len=%lu rc=%d tries=%d errno=%d %s last=%@",
-                    addr, len, rc, tries, errno, strerror(errno), krw_last_error() ?: @""];
-        NSString *hex = HexDump(d, addr);
-        return tries > 1 ? [NSString stringWithFormat:@"(tries=%d)\n%@", tries, hex] : hex;
+        size_t done = 0; NSString *err = nil;
+        NSData *d = KRWChunkRead(addr, len, &done, &err);
+        NSString *head = [NSString stringWithFormat:@"kread 0x%llx len=%lu done=%zu%@\n",
+                          addr, len, done, err ? [NSString stringWithFormat:@" err=%@", err] : @""];
+        return [head stringByAppendingString:HexDump(d, addr)];
     }
     if ([path isEqualToString:@"/kw"]) {
         if (!self.writeArmed) return @"write disabled: call /armwrite?ok=1 first";
