@@ -546,7 +546,7 @@ static NSString *RUsageDelta(unsigned long ms)
 {
     if (ms < 100) ms = 100;
     if (ms > 20000) ms = 20000;
-    rusage_info_v6 a, b;
+    struct rusage_info_v6 a, b;
     memset(&a, 0, sizeof a); memset(&b, 0, sizeof b);
     errno = 0;
     int r1 = proc_pid_rusage(getpid(), RUSAGE_INFO_V6, (rusage_info_t *)&a);
