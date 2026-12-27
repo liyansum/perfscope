@@ -211,45 +211,145 @@ static NSString *ReadLimitsBlock(void)
         ok ? [NSString stringWithFormat:@"%llu(%@)", v, PressureName(v)] : @"unavailable"];
 }
 
-#pragma mark - IOReport probe
+#pragma mark - IOReport (proper subscription + 1s delta sample)
+
+typedef CFMutableDictionaryRef (*IRCopyGroupFn)(CFStringRef, CFStringRef, uint64_t, uint64_t, uint64_t);
+typedef void (*IRMergeFn)(CFMutableDictionaryRef, CFMutableDictionaryRef, CFTypeRef);
+typedef CFTypeRef (*IRCreateSubFn)(void *, CFMutableDictionaryRef, CFMutableDictionaryRef *, uint64_t, CFTypeRef);
+typedef CFTypeRef (*IRCreateSamplesFn)(CFTypeRef, CFMutableDictionaryRef, CFTypeRef);
+typedef CFTypeRef (*IRDeltaFn)(CFTypeRef, CFTypeRef, CFTypeRef);
+typedef CFStringRef (*IRGetStrFn)(CFDictionaryRef);
+typedef int32_t (*IRStateCountFn)(CFDictionaryRef);
+typedef CFStringRef (*IRStateNameFn)(CFDictionaryRef, int32_t);
+typedef int64_t (*IRStateResFn)(CFDictionaryRef, int32_t);
+typedef int64_t (*IRSimpleFn)(CFDictionaryRef, int32_t);
+
+static void IRCopyStr(CFStringRef ref, char *buf, size_t n)
+{
+    buf[0] = 0;
+    if (ref) CFStringGetCString(ref, buf, (CFIndex)n, kCFStringEncodingUTF8);
+}
 
 static NSArray<NSString *> *IOReportProbe(void)
 {
     NSMutableArray<NSString *> *out = [NSMutableArray array];
     void *h = dlopen("/usr/lib/libIOReport.dylib", RTLD_NOW);
     if (!h) h = dlopen("/System/Library/PrivateFrameworks/IOReport.framework/IOReport", RTLD_NOW);
-    if (!h) {
-        [out addObject:@"IOReport: dlopen 失败 (libIOReport.dylib 不存在?)"];
+    if (!h) { [out addObject:@"IOReport: dlopen 失败"]; return out; }
+    IRCopyGroupFn copyGroup = (IRCopyGroupFn)dlsym(h, "IOReportCopyChannelsInGroup");
+    IRMergeFn mergeCh = (IRMergeFn)dlsym(h, "IOReportMergeChannels");
+    IRCreateSubFn createSub = (IRCreateSubFn)dlsym(h, "IOReportCreateSubscription");
+    IRCreateSamplesFn createSamples = (IRCreateSamplesFn)dlsym(h, "IOReportCreateSamples");
+    IRDeltaFn deltaFn = (IRDeltaFn)dlsym(h, "IOReportCreateSamplesDelta");
+    IRGetStrFn getGroup = (IRGetStrFn)dlsym(h, "IOReportChannelGetGroup");
+    IRGetStrFn getSubGroup = (IRGetStrFn)dlsym(h, "IOReportChannelGetSubGroup");
+    IRGetStrFn getName = (IRGetStrFn)dlsym(h, "IOReportChannelGetChannelName");
+    IRGetStrFn getUnit = (IRGetStrFn)dlsym(h, "IOReportChannelGetUnitLabel");
+    IRStateCountFn stateCount = (IRStateCountFn)dlsym(h, "IOReportStateGetCount");
+    IRStateNameFn stateName = (IRStateNameFn)dlsym(h, "IOReportStateGetNameForIndex");
+    IRStateResFn stateRes = (IRStateResFn)dlsym(h, "IOReportStateGetResidency");
+    IRSimpleFn simpleVal = (IRSimpleFn)dlsym(h, "IOReportSimpleGetIntegerValue");
+    if (!copyGroup || !mergeCh || !createSub || !createSamples || !deltaFn ||
+        !getGroup || !getName || !getUnit || !stateCount || !stateName || !stateRes || !simpleVal) {
+        [out addObject:@"IOReport: 关键符号缺失"];
         return out;
     }
-    typedef CFMutableDictionaryRef (*CopyAllFn)(uint64_t, uint64_t);
-    typedef CFMutableDictionaryRef (*CopyGroupFn)(CFStringRef, CFStringRef, uint64_t, uint64_t, uint64_t);
-    CopyAllFn copyAll = (CopyAllFn)dlsym(h, "IOReportCopyAllChannels");
-    CopyGroupFn copyGroup = (CopyGroupFn)dlsym(h, "IOReportCopyChannelsInGroup");
-    [out addObject:[NSString stringWithFormat:@"IOReport: dlopen ok, symbols copyAll=%s copyGroup=%s",
-                    copyAll ? "y" : "n", copyGroup ? "y" : "n"]];
-    if (copyAll) {
-        CFMutableDictionaryRef chs = copyAll(0, 0);
-        if (!chs) {
-            [out addObject:@"IOReportCopyAllChannels → NULL（大概率 sandbox 拒绝: kIOReturnNotPrivileged）"];
+
+    static const char *gs[][2] = {
+        {"CPU Stats", "CPU Complex Performance States"},
+        {"CPU Stats", "CPU Core Performance States"},
+        {"GPU Stats", "GPU Performance States"},
+        {"GPU Stats", NULL},
+        {"Energy Model", NULL},
+        {"PMP", "Energy"}, {"PMP0", "Energy"}, {"PMP1", "Energy"},
+        {"PMP2", "Energy"}, {"PMP3", "Energy"},
+        {"backlight report", NULL},
+    };
+    CFMutableDictionaryRef merged = NULL;
+    for (unsigned i = 0; i < sizeof(gs) / sizeof(gs[0]); i++) {
+        CFStringRef g = CFStringCreateWithCString(NULL, gs[i][0], kCFStringEncodingUTF8);
+        CFStringRef sg = gs[i][1] ? CFStringCreateWithCString(NULL, gs[i][1], kCFStringEncodingUTF8) : NULL;
+        CFMutableDictionaryRef ch = copyGroup(g, sg, 0, 0, 0);
+        if (!ch) {
+            [out addObject:[NSString stringWithFormat:@"chan %s/%s → NULL", gs[i][0], gs[i][1] ?: "(null)"]];
         } else {
-            NSDictionary *d = CFBridgingRelease(chs);
-            [out addObject:[NSString stringWithFormat:@"IOReportCopyAllChannels ok: %lu keys: %@",
-                            (unsigned long)d.count, DictBrief(d, 8)]];
+            [out addObject:[NSString stringWithFormat:@"chan %s/%s → dict %ld",
+                            gs[i][0], gs[i][1] ?: "(null)", (long)CFDictionaryGetCount(ch)]];
+            if (!merged) merged = ch;
+            else { mergeCh(merged, ch, NULL); CFRelease(ch); }
+        }
+        if (g) CFRelease(g);
+        if (sg) CFRelease(sg);
+    }
+    if (!merged) { [out addObject:@"IOReport: 无任何可用通道"]; return out; }
+
+    CFMutableDictionaryRef desired = CFDictionaryCreateMutableCopy(NULL, 0, merged);
+    CFRelease(merged);
+    CFMutableDictionaryRef subd = NULL;
+    CFTypeRef sub = createSub(NULL, desired, &subd, 0, NULL);
+    CFRelease(desired);
+    if (!sub || !subd) {
+        [out addObject:[NSString stringWithFormat:@"IOReportCreateSubscription → NULL (sub=%p subd=%p errno=%d)",
+                        sub, subd, errno]];
+        if (sub) CFRelease(sub);
+        if (subd) CFRelease(subd);
+        return out;
+    }
+    [out addObject:@"subscription ok"];
+    CFTypeRef s1 = createSamples(sub, subd, NULL);
+    usleep(1000 * 1000);
+    CFTypeRef s2 = createSamples(sub, subd, NULL);
+    CFTypeRef delta = (s1 && s2) ? deltaFn(s1, s2, NULL) : NULL;
+    if (!delta) {
+        [out addObject:[NSString stringWithFormat:@"samples/delta 失败 (s1=%p s2=%p)", s1, s2]];
+    } else {
+        CFArrayRef arr = NULL;
+        CFTypeRef v = CFDictionaryGetValue((CFDictionaryRef)delta, CFSTR("IOReportChannels"));
+        if (v && CFGetTypeID(v) == CFArrayGetTypeID()) arr = (CFArrayRef)v;
+        CFIndex n = arr ? CFArrayGetCount(arr) : 0;
+        [out addObject:[NSString stringWithFormat:@"delta channels=%ld", (long)n]];
+        for (CFIndex i = 0; i < n; i++) {
+            CFDictionaryRef ch = (CFDictionaryRef)CFArrayGetValueAtIndex(arr, i);
+            if (!ch || CFGetTypeID(ch) != CFDictionaryGetTypeID()) continue;
+            char grp[64], sg[64], nm[128], un[32];
+            IRCopyStr(getGroup(ch), grp, sizeof grp);
+            IRCopyStr(getSubGroup(ch), sg, sizeof sg);
+            IRCopyStr(getName(ch), nm, sizeof nm);
+            IRCopyStr(getUnit(ch), un, sizeof un);
+            if (!strcmp(grp, "CPU Stats") || !strcmp(grp, "GPU Stats")) {
+                int32_t sc = stateCount(ch);
+                NSMutableString *states = [NSMutableString string];
+                for (int32_t k = 0; k < sc && k < 40; k++) {
+                    char sn[48];
+                    IRCopyStr(stateName(ch, k), sn, sizeof sn);
+                    [states appendFormat:@"%s=%lld ", sn, (long long)stateRes(ch, k)];
+                }
+                [out addObject:[NSString stringWithFormat:@"[%@/%@] %@ unit=%@ states=%d: %@",
+                                grp, sg, nm, un, sc, states]];
+            } else if (!strcmp(grp, "Energy Model")) {
+                long long v2 = simpleVal(ch, 0);
+                [out addObject:[NSString stringWithFormat:@"[%@] %@ = %lld %@  (1s delta)", grp, nm, v2, un]];
+            } else {
+                long long v2 = simpleVal ? simpleVal(ch, 0) : 0;
+                [out addObject:[NSString stringWithFormat:@"[%@/%@] %@ unit=%@ val=%lld",
+                                grp, sg, nm, un, v2]];
+            }
         }
     }
-    if (copyGroup) {
-        for (NSString *group in @[@"CPU Stats", @"GPU Stats", @"Energy Model", @"PMP", @"SoC Stats"]) {
-            CFMutableDictionaryRef ch = copyGroup((__bridge CFStringRef)group, NULL, 0, 0, 0);
-            if (!ch) { [out addObject:[NSString stringWithFormat:@"group %@ → NULL", group]]; continue; }
-            NSDictionary *d = CFBridgingRelease(ch);
-            [out addObject:[NSString stringWithFormat:@"group %@ → %lu keys", group, (unsigned long)d.count]];
-        }
-    }
+    if (delta) CFRelease(delta);
+    if (s1) CFRelease(s1);
+    if (s2) CFRelease(s2);
+    CFRelease(subd);
+    if (sub) CFRelease(sub);
     return out;
 }
 
-#pragma mark - IORegistry CLPC/PMGR/PMP probe
+#pragma mark - IORegistry enumeration (find CLPC / PMGR / PMP / cpu nodes)
+
+typedef kern_return_t (*IOMatchServicesFn)(mach_port_t, CFDictionaryRef, io_iterator_t *);
+typedef io_object_t (*IONextFn)(io_iterator_t);
+typedef kern_return_t (*IONameFn)(io_object_t, char *, size_t);
+typedef CFTypeRef (*IOCopyPropFn)(io_object_t, CFStringRef, CFAllocatorRef, uint32_t);
 
 static NSArray<NSString *> *RegistryProbe(void)
 {
@@ -257,29 +357,38 @@ static NSArray<NSString *> *RegistryProbe(void)
     void *h = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
     if (!h) return @[@"IOKit dlopen 失败"];
     typedef CFMutableDictionaryRef (*MatchingFn)(const char *);
-    typedef unsigned int (*GetServiceFn)(unsigned int, CFDictionaryRef);
-    typedef int (*CreatePropsFn)(unsigned int, CFMutableDictionaryRef *, CFAllocatorRef, unsigned int);
-    typedef int (*ReleaseFn)(unsigned int);
     MatchingFn matching = (MatchingFn)dlsym(h, "IOServiceMatching");
-    GetServiceFn get = (GetServiceFn)dlsym(h, "IOServiceGetMatchingService");
-    CreatePropsFn props = (CreatePropsFn)dlsym(h, "IORegistryEntryCreateCFProperties");
-    ReleaseFn rel = (ReleaseFn)dlsym(h, "IOObjectRelease");
-    if (!matching || !get || !props || !rel) return @[@"IOKit registry 符号缺失"];
-    for (NSString *cls in @[@"AppleT8120CLPC", @"AppleT8120PMGR", @"ApplePMGR", @"ApplePMP", @"ApplePMPThermal"]) {
-        CFDictionaryRef m = matching(cls.UTF8String);
-        unsigned int svc = m ? get(0, m) : 0;
-        if (!svc) { [out addObject:[NSString stringWithFormat:@"%@: 无此服务", cls]]; continue; }
-        CFMutableDictionaryRef pd = NULL;
-        int r = props(svc, &pd, kCFAllocatorDefault, 0);
-        if (r != 0 || !pd) {
-            [out addObject:[NSString stringWithFormat:@"%@: svc=%#x createProps rc=%#x", cls, svc, r]];
-        } else {
-            NSDictionary *d = CFBridgingRelease(pd);
-            [out addObject:[NSString stringWithFormat:@"%@: svc=%#x props=%lu { %@ }",
-                            cls, svc, (unsigned long)d.count, DictBrief(d, 10)]];
+    IOMatchServicesFn getServices = (IOMatchServicesFn)dlsym(h, "IOServiceGetMatchingServices");
+    IONextFn nextObj = (IONextFn)dlsym(h, "IOIteratorNext");
+    IONameFn getName = (IONameFn)dlsym(h, "IORegistryEntryGetName");
+    IOCopyPropFn copyProp = (IOCopyPropFn)dlsym(h, "IORegistryEntryCreateCFProperty");
+    int (*rel)(io_object_t) = dlsym(h, "IOObjectRelease");
+    if (!matching || !getServices || !nextObj || !getName || !copyProp || !rel)
+        return @[@"IORegistry 符号缺失"];
+
+    CFMutableDictionaryRef m = matching("IOService");
+    io_iterator_t it = 0;
+    kern_return_t kr = m ? getServices(0, m, &it) : -1;
+    if (kr != 0 || !it) return @[[NSString stringWithFormat:@"IOServiceGetMatchingServices kr=%d", kr]];
+    int total = 0, hits = 0;
+    for (io_object_t o = nextObj(it); o; o = nextObj(it)) {
+        total++;
+        char nm[128] = {0};
+        getName(o, nm, sizeof nm);
+        NSString *n = [NSString stringWithUTF8String:nm] ?: @"?";
+        NSString *cls = (NSString *)CFBridgingRelease(copyProp(o, CFSTR("IOClass"), NULL, 0));
+        NSString *ln = n.lowercaseString;
+        BOOL hit = [ln containsString:@"clpc"] || [ln containsString:@"pmgr"] || [ln containsString:@"pmp"] ||
+                   [ln containsString:@"cpu"] || [ln containsString:@"voltage"] ||
+                   [ln containsString:@"cltm"] || [ln containsString:@"dvfs"];
+        if (hit && hits < 80) {
+            [out addObject:[NSString stringWithFormat:@"%@  [%@]", n, cls ?: @"?"]];
+            hits++;
         }
-        rel(svc);
+        if (rel) rel(o);
     }
+    if (rel) rel(it);
+    [out insertObject:[NSString stringWithFormat:@"IOService total=%d matched(clpc/pmgr/pmp/cpu/voltage)=%d", total, hits] atIndex:0];
     return out;
 }
 
@@ -488,10 +597,7 @@ static NSArray<NSString *> *RegistryProbe(void)
         [self log:@"\n-- 电池 / 适配器 (IOPS) --"];
         for (NSString *l in ReadPowerSources()) [self log:l];
 
-        UIDevice *dev = UIDevice.currentDevice;
-        [dev setBatteryMonitoringEnabled:YES];
-        [self log:[NSString stringWithFormat:@"UIDevice batteryLevel=%.2f state=%ld",
-                   dev.batteryLevel, (long)dev.batteryState]];
+        [self log:@"快照完成 ✓"];
     }];
 }
 
