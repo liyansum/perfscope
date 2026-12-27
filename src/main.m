@@ -22,6 +22,8 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include <sys/socket.h>
+#include <sys/mman.h>
+#include <sys/time.h>
 #include <sys/resource.h>
 #include <netinet/in.h>
 #include <pthread.h>
@@ -836,6 +838,181 @@ static BOOL KRWChunkWrite(uint64_t addr, NSData *data, size_t *doneOut, NSString
     return YES;
 }
 
+#pragma mark - Font / VFS helpers (lara vfs_overwritefile port, lara-f2 offsets)
+
+// iOS 27 wide-VA pointers carry an MTE tag byte in the top 8 bits (e.g. 0xbb...);
+// normalize = low 39 bits with sign extension (lara_profile_normalize_ptr).
+static uint64_t PFNorm(uint64_t raw)
+{
+    uint64_t v = raw & ((1ULL << 39) - 1);
+    if (v & (1ULL << 38)) v |= ~((1ULL << 39) - 1);
+    return v;
+}
+
+static BOOL PFRead64(uint64_t a, uint64_t *out)
+{
+    uint64_t v = 0;
+    if (krw_kreadbuf(a, &v, 8) != KRWStatusOK) return NO;
+    if (out) *out = v;
+    return YES;
+}
+
+static BOOL PFRead32(uint64_t a, uint32_t *out)
+{
+    uint32_t v = 0;
+    if (krw_kreadbuf(a, &v, 4) != KRWStatusOK) return NO;
+    if (out) *out = v;
+    return YES;
+}
+
+static BOOL PFFindSelfProc(uint64_t *outProc, int *outTries)
+{
+    KRWProcessLayout l; memset(&l, 0, sizeof l);
+    if (!krw_process_layout(&l)) return NO;
+    uint64_t slide = krw_info().kernelSlide;
+    uint64_t p = 0;
+    if (!PFRead64(l.allproc + slide, &p)) return NO;
+    int self = getpid(), n = 0;
+    while (p && n < 2000) {
+        int32_t pid = 0;
+        if (krw_kreadbuf(p + l.procPidOffset, &pid, 4) != KRWStatusOK) break;
+        n++;
+        if (pid == self) { if (outProc) *outProc = p; if (outTries) *outTries = n; return YES; }
+        uint64_t nxt = 0;
+        if (!PFRead64(p, &nxt)) break;
+        if (nxt == p) break;
+        p = nxt;
+    }
+    if (outTries) *outTries = n;
+    return NO;
+}
+
+// Find vm_map_entry covering `uaddr` in our own vm_map (lara findvmmapentry).
+static uint64_t PFFindEntry(uint64_t uaddr, uint64_t *outVm, uint64_t *outStart, uint64_t *outEnd)
+{
+    uint64_t proc = 0; int tries = 0;
+    if (!PFFindSelfProc(&proc, &tries)) return 0;
+    uint64_t ro = 0;
+    if (!PFRead64(proc + 0x18, &ro)) return 0;
+    ro = PFNorm(ro);
+    uint64_t task = 0;
+    if (!PFRead64(ro + 0x08, &task)) return 0;
+    task = PFNorm(task);
+    uint64_t vm = 0;
+    if (!PFRead64(task + 0x28, &vm)) return 0;
+    vm = PFNorm(vm);
+    if (outVm) *outVm = vm;
+    uint64_t heads[2] = {0, 0};
+    PFRead64(vm + 0x00, &heads[0]);
+    PFRead64(vm + 0x08, &heads[1]);
+    for (int k = 0; k < 2; k++) {
+        uint64_t e = PFNorm(heads[k]);
+        for (int i = 0; i < 20000 && e; i++) {
+            uint64_t nxt = 0, st = 0, en = 0;
+            if (!PFRead64(e + 0x08, &nxt) || !PFRead64(e + 0x10, &st) || !PFRead64(e + 0x18, &en)) break;
+            if (uaddr >= st && uaddr < en) {
+                if (outStart) *outStart = st;
+                if (outEnd) *outEnd = en;
+                return e;
+            }
+            nxt = PFNorm(nxt);
+            if (!nxt || nxt == e) break;
+            e = nxt;
+        }
+    }
+    return 0;
+}
+
+// Minimal HTTP GET over 127.0.0.1 (no ATS in the way).
+static NSData *PFHTTPFetch(NSString *urlstr)
+{
+    NSURL *u = [NSURL URLWithString:urlstr];
+    if (!u || !u.host) return nil;
+    NSString *host = u.host;
+    int port = u.port ? u.port.intValue : 80;
+    NSString *path = u.path.length ? u.path : @"/";
+    if (u.query) path = [path stringByAppendingFormat:@"?%@", u.query];
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return nil;
+    struct sockaddr_in a; memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET; a.sin_port = htons((uint16_t)port);
+    a.sin_addr.s_addr = inet_addr(host.UTF8String);
+    if (a.sin_addr.s_addr == INADDR_NONE) { close(fd); return nil; }
+    struct timeval tv = {10, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    if (connect(fd, (struct sockaddr *)&a, sizeof a) != 0) { close(fd); return nil; }
+    NSString *req = [NSString stringWithFormat:
+        @"GET %@ HTTP/1.0\r\nHost: %@\r\nUser-Agent: PerfScope\r\n\r\n", path, host];
+    if (send(fd, req.UTF8String, req.length, 0) < 0) { close(fd); return nil; }
+    NSMutableData *buf = [NSMutableData data];
+    uint8_t tmp[65536];
+    ssize_t n;
+    while ((n = recv(fd, tmp, sizeof tmp, 0)) > 0) [buf appendBytes:tmp length:(NSUInteger)n];
+    close(fd);
+    NSData *all = buf;
+    const uint8_t *b = all.bytes;
+    NSUInteger hl = 4;
+    for (NSUInteger i = 0; i + 3 < all.length; i++)
+        if (b[i] == '\r' && b[i+1] == '\n' && b[i+2] == '\r' && b[i+3] == '\n') { hl = i + 4; break; }
+    if (all.length < hl) return nil;
+    return [all subdataWithRange:NSMakeRange(hl, all.length - hl)];
+}
+
+static NSString *PFFontOp(NSString *op, NSDictionary<NSString *, NSString *> *q)
+{
+    NSString *path = @"/System/Library/Fonts/Core/SFUI.ttf";
+    NSMutableString *o = [NSMutableString string];
+    int fd = open(path.UTF8String, O_RDONLY);
+    if (fd < 0) return [NSString stringWithFormat:@"open %@ errno=%d %s", path, errno, strerror(errno)];
+    off_t sz = lseek(fd, 0, SEEK_END);
+    [o appendFormat:@"font %@ size=%lld (0x%llx)\n", path, (long long)sz, (unsigned long long)sz];
+    if ([op isEqualToString:@"status"]) { close(fd); return o; }
+
+    void *m = mmap((void *)0x100000000ULL, (size_t)sz, PROT_READ, MAP_SHARED, fd, 0);
+    if (m == MAP_FAILED) {
+        [o appendFormat:@"mmap failed errno=%d %s", errno, strerror(errno)];
+        close(fd); return o;
+    }
+    [o appendFormat:@"mmap -> %p\n", m];
+
+    uint64_t vm = 0, st = 0, en = 0;
+    uint64_t e = PFFindEntry((uint64_t)m, &vm, &st, &en);
+    if (!e) { [o appendString:@"vm_map entry NOT found"]; munmap(m, (size_t)sz); close(fd); return o; }
+    uint32_t fl = 0;
+    PFRead32(e + 0x38, &fl);
+    [o appendFormat:@"entry=0x%llx vm_map=0x%llx start=0x%llx end=0x%llx flags=0x%x prot=%u maxprot=%u\n",
+     e, vm, st, en, fl, (fl >> 4) & 7, (fl >> 8) & 0xf];
+
+    if ([op isEqualToString:@"probe"]) { munmap(m, (size_t)sz); close(fd); return o; }
+
+    if ([op isEqualToString:@"apply"]) {
+        NSString *url = q[@"url"];
+        NSData *font = nil;
+        if (url.length) font = PFHTTPFetch(url);
+        if (!font || !font.length) {
+            [o appendString:@"font fetch failed"];
+            munmap(m, (size_t)sz); close(fd); return o;
+        }
+        [o appendFormat:@"font bytes=%lu\n", (unsigned long)font.length];
+        if ((off_t)font.length > sz) { [o appendString:@"font larger than SFUI.ttf — refuse"]; munmap(m,(size_t)sz); close(fd); return o; }
+        uint32_t nfl = (fl & ~0x70u) | (3u << 4);
+        nfl = (nfl & ~0xf00u) | (3u << 8);
+        int wrc = krw_kwritebuf(e + 0x38, &nfl, 4);
+        uint32_t chk = 0; PFRead32(e + 0x38, &chk);
+        [o appendFormat:@"patch flags 0x%x -> 0x%x (wrc=%d readback=0x%x)\n", fl, nfl, wrc, chk];
+        if (wrc != KRWStatusOK || chk != nfl) { munmap(m,(size_t)sz); close(fd); return o; }
+        memcpy(m, font.bytes, font.length);
+        if ((size_t)sz > font.length) memset((uint8_t *)m + font.length, 0, (size_t)sz - font.length);
+        // verify by plain read of the file (page cache)
+        uint8_t head[16]; memcpy(head, m, 16);
+        NSMutableString *hh = [NSMutableString string];
+        for (int i = 0; i < 16; i++) [hh appendFormat:@"%02x ", head[i]];
+        [o appendFormat:@"done. head16=%s\n", hh.UTF8String];
+    }
+    munmap(m, (size_t)sz); close(fd);
+    return o;
+}
+
 #pragma mark - View controller
 
 @interface PerfScopeViewController : UIViewController
@@ -1615,6 +1792,11 @@ static BOOL KRWChunkWrite(uint64_t addr, NSData *data, size_t *doneOut, NSString
     if ([path isEqualToString:@"/kcall"] || [path isEqualToString:@"/rc"] ||
         [path isEqualToString:@"/shell"] || [path isEqualToString:@"/sptm"])
         return @"reserved: not implemented in data-only krw build (see /features)";
+    if ([path isEqualToString:@"/font"]) {
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        NSString *op = q[@"op"] ?: @"status";
+        return PFFontOp(op, q);
+    }
     if ([path isEqualToString:@"/kread"]) {
         uint64_t addr = strtoull((q[@"addr"] ?: @"0").UTF8String, NULL, 0);
         unsigned long len = strtoul((q[@"len"] ?: @"64").UTF8String, NULL, 0);
