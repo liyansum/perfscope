@@ -56,6 +56,8 @@
 		B10000000000000000000068 /* vnode.m in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000068 /* vnode.m */; };
 		B1000000000000000000006F /* decrypt.m in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000006F /* decrypt.m */; };
 		B10000000000000000000070 /* persistence.m in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000070 /* persistence.m */; };
+		B10000000000000000000071 /* tweetnacl.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000071 /* tweetnacl.c */; };
+		B10000000000000000000072 /* lara_ed25519.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000072 /* lara_ed25519.c */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -123,6 +125,8 @@
 		B20000000000000000000068 /* vnode.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = vnode.m; sourceTree = "<group>"; };
 		B2000000000000000000006F /* decrypt.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = decrypt.m; sourceTree = "<group>"; };
 		B20000000000000000000070 /* persistence.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = persistence.m; sourceTree = "<group>"; };
+		B20000000000000000000071 /* tweetnacl.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = tweetnacl.c; sourceTree = "<group>"; };
+		B20000000000000000000072 /* lara_ed25519.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = lara_ed25519.c; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -249,6 +253,8 @@
 				B20000000000000000000009 /* offsets_storage.c */,
 				B2000000000000000000000B /* ps_krw_compat.m */,
 				B40000000000000000000002 /* TaskRop */,
+				B20000000000000000000072 /* lara_ed25519.c */,
+				B20000000000000000000071 /* tweetnacl.c */,
 				B20000000000000000000070 /* persistence.m */,
 				B2000000000000000000006F /* decrypt.m */,
 				B40000000000000000000003 /* pe */,

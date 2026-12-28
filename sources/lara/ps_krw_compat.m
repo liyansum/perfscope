@@ -177,3 +177,48 @@ BOOL krw_process_layout(KRWProcessLayout *layout) {
 }
 
 NSString *krw_last_error(void) { return gPSErr ?: @""; }
+
+// ---- krw_safe (krws_*) compat: forward to the lara engine ----------------
+#include <stdio.h>
+#include <unistd.h>
+
+int krws_kreadbuf(uint64_t address, void *output, size_t size) {
+    return krw_kreadbuf(address, output, size);
+}
+int krws_kwritebuf(uint64_t address, const void *input, size_t size) {
+    return krw_kwritebuf(address, input, size);
+}
+
+// ---- rootshell (rs_*) compat ---------------------------------------------
+// The ucred elevation of the Terminus branch is disabled: struct ucred lives
+// in the RO zone (ZONE_ID_KAUTH_CRED, ZC_READONLY) on iOS 27; a direct write
+// data-aborts. rs_run_command is a plain uid-501 /bin/sh (same as before).
+NSString *rs_root_elevate(NSString **detail) {
+    if (detail) *detail = @"ucred zone is ZC_READONLY on iOS 27 — not attempted";
+    return @"ROOT disabled (RO zone)";
+}
+NSString *rs_root_drop(void) { return @"nothing to drop"; }
+NSString *rs_status(void) {
+    return [NSString stringWithFormat:@"uid=%d euid=%d (lara engine; ucred elevation disabled)",
+            getuid(), geteuid()];
+}
+NSString *rs_run_command(NSString *command, int *exitStatus, NSTimeInterval timeout) {
+    (void)timeout;
+    if (exitStatus) *exitStatus = -1;
+    if (!command.length) return @"";
+    FILE *f = popen(command.UTF8String, "r");
+    if (!f) return [NSString stringWithFormat:@"popen: %s", strerror(errno)];
+    NSMutableData *out = [NSMutableData data];
+    char buf[4096]; size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) [out appendBytes:buf length:n];
+    int st = pclose(f);
+    if (exitStatus) *exitStatus = (st >= 0 && (st & 0x7f) == 0) ? ((st >> 8) & 0xff) : st;
+    NSString *s = [[NSString alloc] initWithData:out encoding:NSUTF8StringEncoding];
+    return s ?: @"";
+}
+BOOL rs_shell_listen(uint16_t port, NSString **error) {
+    (void)port;
+    if (error) *error = @"rs_shell_listen not implemented in lara-engine build (use /shell?cmd=)";
+    return NO;
+}
+void rs_shell_close(void) {}
