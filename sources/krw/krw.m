@@ -266,6 +266,23 @@ static NSString *ComposedExactWriteRoute(const KRWTargetProfile *profile) {
         @"h18_zero_max" : @"h12_zero_max";
 }
 
+// lara-f2 parity. The F2 write model is one exact 64-bit store
+// (`str x21,[x20]`). The historical composed route here zeroes the live
+// target and then unsigned-maxes it, which parks a shared kernel field on 0
+// for a whole ANE round trip: any concurrent owner that loads it in that
+// window panics (the "0 -> panic" class). The direct exact-write graph lands
+// the same single store, so the composed route is opt-in only now.
+static BOOL KRWComposedExactOptIn(void) {
+    static BOOL optIn;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        const char *env = getenv("KRW_COMPOSED_EXACT");
+        optIn = (env && env[0] && strcmp(env, "0") != 0) ||
+            [NSProcessInfo.processInfo.arguments containsObject:@"--composed-exact"];
+    });
+    return optIn;
+}
+
 static uint64_t ElapsedNanoseconds(uint64_t startTicks) {
     if (!startTicks) return 0;
     mach_timebase_info_data_t timebase;
@@ -1850,8 +1867,13 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     BOOL exactOnly =
         [NSProcessInfo.processInfo.arguments containsObject:@"--exact-only"];
     NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
+    // H18 (two-map zero carrier) completed the direct exact-write load in the
+    // diagnostic path. With the composed zero -> max route disabled by default
+    // every composed profile now uses that direct graph, so accept its
+    // completed-load result as well as its post-store rejection.
     _allowCompletedExactLoad =
-        [arguments containsObject:@"--exact-loaded-probe"];
+        [arguments containsObject:@"--exact-loaded-probe"] ||
+        (_profile->zeroMapCount == 2 && !KRWComposedExactOptIn());
     BOOL bootstrapCountProbe =
         [arguments containsObject:@"--bootstrap-count-probe"];
     NSString *bootstrapValueArgument = ArgumentValue(
@@ -2443,11 +2465,10 @@ static void KSLideLogToContext(void *opaque, const char *message) {
         _exactScratchReady = NO;
         _exactDescriptorVectorNeedsRepair = NO;
         [self emit:@"EXACT_SCRATCH SKIP route=profile-read-only"];
-    } else if (usesComposedExact && !isH12) {
-        // H18 uses its device-validated zero carrier plus the proven max
-        // carrier. H12 also keeps that route for nonzero values, but prepares
-        // the bounded direct graph below so requested zeroes have an exact
-        // final store rather than the native zero graph's parser residue.
+    } else if (usesComposedExact && !isH12 && KRWComposedExactOptIn()) {
+        // Diagnostic-only: H18's old zero -> max route. Kept behind the
+        // opt-in because it parks the live target on 0 for an ANE round trip.
+        // By default H18 now prepares the zero-free direct graph below.
         _exactScratchReady = YES;
         _exactDescriptorVectorNeedsRepair = NO;
         [self emit:[NSString stringWithFormat:
@@ -2915,6 +2936,28 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     if (zeroLoadResult) *zeroLoadResult = nil;
     if (maxLoadResult) *maxLoadResult = nil;
     if (![self validateAlignedWriteAddress:address error:error]) return NO;
+    // Never park a shared HOST_VM_INFO64 data pointer on 0, even when a caller
+    // still routes through the composed pair. A final zero is not transient.
+    if (value != 0 && !KRWComposedExactOptIn()) {
+        uint64_t hostControl = 0;
+        BOOL isPointerField = NO;
+        if (!__builtin_add_overflow(_profile->hostVMInfo64ControlBase,
+                                    self.slide, &hostControl) &&
+            address == hostControl + 0x18) {
+            isPointerField = YES;
+        }
+        if ((_bulkReadControl != 0 &&
+             address == _bulkReadControl + 0x18) ||
+            (_bulkReadAckControl != 0 &&
+             address == _bulkReadAckControl + 0x18)) {
+            isPointerField = YES;
+        }
+        if (isPointerField) {
+            return [self fail:[NSString stringWithFormat:
+                @"refusing a transient zero on HOST_VM_INFO64 pointer field %@",
+                Hex64(address)] code:29 error:error];
+        }
+    }
     if (![self zero64AtAddress:address loadResult:zeroLoadResult
                          error:error]) return NO;
     if (value == 0) return YES;
@@ -3274,7 +3317,11 @@ static void KSLideLogToContext(void *opaque, const char *message) {
                          code:29 error:error];
     }
     const BOOL h12DirectZero = UsesH12NativeReadCarrier(_profile) && value == 0;
-    if (UsesComposedExactWrite(_profile) && !h12DirectZero) {
+    // A composed zero -> unsigned-max pair is only issued when a diagnostic
+    // opts back in. UINT64_MAX itself needs no clear and falls through to the
+    // zero-free max/no-zero shortcut below.
+    if (UsesComposedExactWrite(_profile) && !h12DirectZero &&
+        KRWComposedExactOptIn()) {
         // Clear the target first so the unsigned-max carrier produces the
         // requested value exactly. UINT64_MAX needs no destructive clear.
         const BOOL transientTargetZero = value != UINT64_MAX;
@@ -4540,18 +4587,17 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     KRWModelLoadResult *ackZeroResult = nil;
     KRWModelLoadResult *ackMaxResult = nil;
     BOOL redirected = NO;
-    if (UsesComposedExactWrite(_profile) && _profile->zeroMapCount == 1) {
-        // H12's carrier returns only after both stores are visible, so its
-        // successful zero load can be released as soon as the cache confirms
-        // the final pointer.
+    if (UsesComposedExactWrite(_profile) && _profile->zeroMapCount == 1 &&
+        KRWComposedExactOptIn()) {
+        // Diagnostic-only H12 zero -> max route.
         redirected = [self bootstrapWrite64AtAddress:ackControl + 0x18
                                                value:primaryPointerField
                                       zeroLoadResult:&ackZeroResult
                                        maxLoadResult:&ackMaxResult
                                                error:&ackError];
     } else {
-        // H18 must retain its bounded settle here: this cache cannot safely
-        // observe its own temporarily zero pointer. iPad uses direct exact.
+        // Direct single-store path for every profile now: no transient zero
+        // on either HOST_VM_INFO64 pointer field.
         redirected = [self write64AtAddress:ackControl + 0x18
                                       value:primaryPointerField
                                       error:&ackError];
@@ -4760,10 +4806,12 @@ static void KSLideLogToContext(void *opaque, const char *message) {
         issued = [self write64MaxAtAddress:_bulkReadControl + 0x18
                                      value:value loadResult:&maxResult
                                      error:error];
-    } else if (UsesComposedExactWrite(_profile)) {
+    } else if (UsesComposedExactWrite(_profile) && KRWComposedExactOptIn()) {
         route = ComposedExactWriteRoute(_profile);
-        // The acknowledgement cache treats the pointer field as data, so it
-        // safely observes the zero+max pair without dereferencing the zero.
+        // Diagnostic-only: the zero+max pair parks the HOST_VM_INFO64 data
+        // pointer on 0 for a full ANE round trip. Any concurrent
+        // host_statistics64 caller (or vm_statistics64 copyout) panics on the
+        // NULL dereference, which is the "0 -> panic" this route is named for.
         issued = [self bootstrapWrite64AtAddress:_bulkReadControl + 0x18
                                            value:value
                                   zeroLoadResult:&zeroResult
@@ -5006,7 +5054,7 @@ static void KSLideLogToContext(void *opaque, const char *message) {
         route = @"max-no-zero";
         issued = [self write64MaxAtAddress:address value:value
                                  loadResult:&maxResult error:&writeError];
-    } else if (UsesComposedExactWrite(_profile)) {
+    } else if (UsesComposedExactWrite(_profile) && KRWComposedExactOptIn()) {
         route = ComposedExactWriteRoute(_profile);
         issued = [self bootstrapWrite64AtAddress:address value:value
                                   zeroLoadResult:&zeroResult
@@ -5045,7 +5093,7 @@ static void KSLideLogToContext(void *opaque, const char *message) {
         rollbackIssued = [self write64MaxAtAddress:address value:baseline
                                          loadResult:&rollbackMax
                                               error:&rollbackError];
-    } else if (UsesComposedExactWrite(_profile)) {
+    } else if (UsesComposedExactWrite(_profile) && KRWComposedExactOptIn()) {
         rollbackIssued = [self bootstrapWrite64AtAddress:address
                                                    value:baseline
                                           zeroLoadResult:&rollbackZero
@@ -6343,16 +6391,17 @@ static void KSLideLogToContext(void *opaque, const char *message) {
         // read falls back to the sealed path instead of failing forever.
         NSError *directError = nil;
         BOOL directRestore = NO;
-        if (UsesComposedExactWrite(_profile) && _profile->zeroMapCount == 1) {
+        if (UsesComposedExactWrite(_profile) && _profile->zeroMapCount == 1 &&
+            KRWComposedExactOptIn()) {
             directRestore = [self bootstrapWrite64AtAddress:
                 _bulkReadControl + 0x18
                                                    value:_bulkReadOriginalData
                                                    error:&directError];
         } else {
-            directRestore = [self write64MaxAtAddress:
+            directRestore = [self write64AtAddress:
                 _bulkReadControl + 0x18
-                                               value:_bulkReadOriginalData
-                                               error:&directError];
+                                            value:_bulkReadOriginalData
+                                            error:&directError];
         }
         _bulkReadSessionActive = NO;
         _bulkReadAckReady = NO;
