@@ -341,7 +341,7 @@ static uint64_t PSMainMsg(RemoteCall *rc, uint64_t obj, const char *selName,
         [rc remote_write:rvAddr from:&z size:8];
         PSMsg(rc, inv, "getReturnValue:", rvAddr, 0, 0);
         uint64_t rv = 0;
-        [rc remote_read:&rv from:rvAddr size:8];
+        [rc remoteRead:rvAddr to:&rv size:8];
         return rv;
     }
     return 0;
