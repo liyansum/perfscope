@@ -329,7 +329,18 @@ int ps_lara_rcui_show(NSArray<NSString *> *paths, double x, double y, double w, 
     uint64_t selInit = PSSel(rc, "initWithWindowScene:");
     uint64_t aInit[3] = {winAlloc, selInit, scene};
     uint64_t win = PSRC(rc, "objc_msgSend", aInit, 3);
-    if (!win) { snprintf(err, cap, "UIWindow initWithWindowScene failed"); return -5; }
+    if (!win) {
+        // UIKit requires window creation on the main thread; our Terminus session
+        // runs on the active CPU thread, so redo the init via performSelectorOnMainThread.
+        uint64_t selPerf = PSSel(rc, "performSelectorOnMainThread:withObject:waitUntilDone:");
+        if (selPerf) {
+            uint64_t aPerf[5] = {winAlloc, selPerf, selInit, scene, 1};
+            PSRC(rc, "objc_msgSend", aPerf, 5);
+            uint64_t ws = PSMsg(rc, winAlloc, "windowScene", 0, 0, 0);
+            if (ws) win = winAlloc;
+        }
+    }
+    if (!win) { snprintf(err, cap, "UIWindow initWithWindowScene failed app=0x%llx keyWin=0x%llx scene=0x%llx winAlloc=0x%llx", app, keyWin, scene, winAlloc); return -5; }
     // frame = {{x,y},{w,h}}
     double fr[4] = {x, y, w, h};
     if (!PSSetStructKVC(rc, win, "frame", fr, sizeof fr, "CGRect")) {
