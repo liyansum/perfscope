@@ -11,6 +11,7 @@
 #include <dispatch/dispatch.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <dlfcn.h>
 
 #include "krw.h"
 #include "libkrw.h"
@@ -168,6 +169,49 @@ void ps_lara_rc_destroy(void) {
 }
 
 int ps_lara_rc_ready(void) { return gPSRemoteCall != nil; }
+
+int ps_lara_rc_call(const char *fn, const uint64_t *args, int nargs,
+                    uint64_t *retOut, char *errorOut, unsigned long errorCap) {
+    if (!gPSRemoteCall) { if (errorOut) snprintf(errorOut, errorCap, "rc not initialized"); return -1; }
+    if (!fn || !fn[0]) { if (errorOut) snprintf(errorOut, errorCap, "no fn"); return -1; }
+    void *fp = dlsym(RTLD_DEFAULT, fn);
+    if (!fp) { if (errorOut) snprintf(errorOut, errorCap, "dlsym(%s) failed", fn); return -2; }
+    uint64_t a[8] = {0};
+    if (nargs < 0) nargs = 0;
+    if (nargs > 8) nargs = 8;
+    for (int i = 0; i < nargs; i++) a[i] = args[i];
+    uint64_t r = (uint64_t)[gPSRemoteCall doRemoteCallStableWithTimeout:1500
+                     functionName:(char *)fn functionPointer:fp args:a argCount:(NSUInteger)nargs];
+    if (retOut) *retOut = r;
+    return 0;
+}
+
+int ps_lara_rc_system(const char *cmd, uint64_t *retOut,
+                      char *errorOut, unsigned long errorCap) {
+    if (!gPSRemoteCall) { if (errorOut) snprintf(errorOut, errorCap, "rc not initialized"); return -1; }
+    if (!cmd) { if (errorOut) snprintf(errorOut, errorCap, "no cmd"); return -1; }
+    uint64_t margs[6] = {0, 0x4000, 3, 0x1002, (uint64_t)-1, 0};   // PROT_RW, MAP_PRIVATE|MAP_ANON
+    uint64_t mem = (uint64_t)[gPSRemoteCall doRemoteCallStableWithTimeout:1500
+                        functionName:(char *)"mmap" functionPointer:(void *)mmap args:margs argCount:6];
+    if (!mem || mem == (uint64_t)-1) {
+        if (errorOut) snprintf(errorOut, errorCap, "remote mmap failed (0x%llx)", mem);
+        return -2;
+    }
+    BOOL w = [gPSRemoteCall remote_write:mem string:cmd];
+    if (!w) {
+        if (errorOut) snprintf(errorOut, errorCap, "remote_write of cmd failed");
+        return -3;
+    }
+    uint64_t sargs[1] = {mem};
+    uint64_t r = (uint64_t)[gPSRemoteCall doRemoteCallStableWithTimeout:4000
+                     functionName:(char *)"system" functionPointer:(void *)system args:sargs argCount:1];
+    uint64_t uargs[2] = {mem, 0x4000};
+    [gPSRemoteCall doRemoteCallStableWithTimeout:1500 functionName:(char *)"munmap"
+                                functionPointer:(void *)munmap args:uargs argCount:2];
+    if (retOut) *retOut = r;
+    return 0;
+}
+
 
 // ---- legacy krw.h API ------------------------------------------------------
 

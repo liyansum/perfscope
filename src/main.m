@@ -1895,6 +1895,61 @@ static NSString *TryRespring(void)
         if (cr != 0) return [NSString stringWithFormat:@"RemoteCall init failed: %s", err];
         return [NSString stringWithFormat:@"RemoteCall init OK on %@ (rc_ready=%d)", proc, ps_lara_rc_ready()];
     }
+    if ([path isEqualToString:@"/rccall"]) {
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        if (!ps_lara_rc_ready()) {
+            char e0[256] = {0};
+            if (ps_lara_rc_init("SpringBoard", e0, sizeof e0) != 0)
+                return [NSString stringWithFormat:@"rc init failed: %s", e0];
+        }
+        NSString *fn = q[@"fn"] ?: @"getpid";
+        NSString *argsStr = q[@"args"] ?: @"";
+        uint64_t args[8] = {0}; int n = 0;
+        if (argsStr.length) {
+            for (NSString *t in [argsStr componentsSeparatedByString:@","]) {
+                if (n >= 8) break;
+                NSString *tt = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+                if (!tt.length) continue;
+                args[n++] = strtoull(tt.UTF8String, NULL, 0);
+            }
+        }
+        uint64_t ret = 0; char e[256] = {0};
+        int rc = ps_lara_rc_call(fn.UTF8String, args, n, &ret, e, sizeof e);
+        if (rc != 0) return [NSString stringWithFormat:@"rccall %@ failed: %s", fn, e];
+        return [NSString stringWithFormat:@"rccall %@ -> 0x%llx (%llu)", fn, ret, ret];
+    }
+    if ([path isEqualToString:@"/rcsystem"]) {
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        if (!ps_lara_rc_ready()) {
+            char e0[256] = {0};
+            if (ps_lara_rc_init("SpringBoard", e0, sizeof e0) != 0)
+                return [NSString stringWithFormat:@"rc init failed: %s", e0];
+        }
+        NSString *cmd = q[@"cmd"];
+        if (!cmd.length) return @"usage: /rcsystem?cmd=<cmd>  (system() inside SpringBoard)";
+        uint64_t ret = 0; char e[256] = {0};
+        int rc = ps_lara_rc_system(cmd.UTF8String, &ret, e, sizeof e);
+        if (rc != 0) return [NSString stringWithFormat:@"rcsystem failed: %s", e];
+        return [NSString stringWithFormat:@"rcsystem ret=%llu (system() in SpringBoard)", ret];
+    }
+    if ([path isEqualToString:@"/file"]) {
+        NSString *fp = q[@"path"];
+        if (!fp.length) return @"usage: /file?path=/private/var/... [&off=0&len=4096]";
+        NSFileHandle *fh = [NSFileHandle fileHandleForReadingAtPath:fp];
+        if (!fh) return [NSString stringWithFormat:@"open failed: %s", strerror(errno)];
+        unsigned long long off = strtoull((q[@"off"] ?: @"0").UTF8String, NULL, 0);
+        unsigned long len = strtoul((q[@"len"] ?: @"4096").UTF8String, NULL, 0);
+        if (len > (1 << 20)) len = 1 << 20;
+        @try { [fh seekToFileOffset:off]; } @catch (NSException *ex) {}
+        NSData *d = nil;
+        @try { d = [fh readDataOfLength:len]; } @catch (NSException *ex) { d = nil; }
+        [fh closeFile];
+        if (!d) return @"read failed";
+        NSMutableString *o = [NSMutableString stringWithFormat:@"file %@ off=%llu len=%lu\n", fp, off, (unsigned long)d.length];
+        if ([q[@"text"] isEqualToString:@"1"]) [o appendString:[[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: @""];
+        else [o appendString:HexDump(d, off)];
+        return o;
+    }
     if ([path isEqualToString:@"/kcall"] || [path isEqualToString:@"/sptm"])
         return @"reserved: not implemented in data-only krw build (see /features)";
     if ([path isEqualToString:@"/respring"]) {

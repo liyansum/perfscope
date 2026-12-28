@@ -19,6 +19,17 @@ int ps_lara_rc_init(const char *processName, char *errorOut, unsigned long error
 void ps_lara_rc_destroy(void);
 int ps_lara_rc_ready(void);
 
+// Remote call a libc function (resolved in our process via dlsym; the dyld
+// shared cache puts it at the same address in the target process).
+// args: up to 8 uint64 values. Returns 0 on success (*retOut = return value).
+int ps_lara_rc_call(const char *fn, const uint64_t *args, int nargs,
+                    uint64_t *retOut, char *errorOut, unsigned long errorCap);
+
+// Run `system(cmd)` inside the RemoteCall target (SpringBoard): allocates a
+// remote buffer with mmap, writes the string, calls system(), munmaps.
+int ps_lara_rc_system(const char *cmd, uint64_t *retOut,
+                      char *errorOut, unsigned long errorCap);
+
 // Diagnostics: profile/cache state (no init attempt).
 NSString *ps_lara_diag(void);
 
