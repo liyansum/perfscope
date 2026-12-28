@@ -58,6 +58,14 @@
 		B10000000000000000000070 /* persistence.m in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000070 /* persistence.m */; };
 		B10000000000000000000071 /* tweetnacl.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000071 /* tweetnacl.c */; };
 		B10000000000000000000072 /* lara_ed25519.c in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000072 /* lara_ed25519.c */; };
+		B10000000000000000000073 /* f2leak_tpl_h13.hwx in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000073 /* f2leak_tpl_h13.hwx */; };
+		B10000000000000000000074 /* f2leak_tpl_h14.hwx in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000074 /* f2leak_tpl_h14.hwx */; };
+		B10000000000000000000075 /* f2leak_tpl_h15.hwx in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000075 /* f2leak_tpl_h15.hwx */; };
+		B10000000000000000000076 /* f2leak_tpl_h16.hwx in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000076 /* f2leak_tpl_h16.hwx */; };
+		B10000000000000000000077 /* leak23_h13.hwx in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000077 /* leak23_h13.hwx */; };
+		B10000000000000000000078 /* leak23_h14.hwx in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000078 /* leak23_h14.hwx */; };
+		B10000000000000000000079 /* leak23_h15.hwx in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000079 /* leak23_h15.hwx */; };
+		B1000000000000000000007A /* leak23_h16.hwx in Resources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000007A /* leak23_h16.hwx */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -127,6 +135,14 @@
 		B20000000000000000000070 /* persistence.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = persistence.m; sourceTree = "<group>"; };
 		B20000000000000000000071 /* tweetnacl.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = tweetnacl.c; sourceTree = "<group>"; };
 		B20000000000000000000072 /* lara_ed25519.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = lara_ed25519.c; sourceTree = "<group>"; };
+		B20000000000000000000073 /* f2leak_tpl_h13.hwx */ = {isa = PBXFileReference; lastKnownFileType = file; path = f2leak_tpl_h13.hwx; sourceTree = "<group>"; };
+		B20000000000000000000074 /* f2leak_tpl_h14.hwx */ = {isa = PBXFileReference; lastKnownFileType = file; path = f2leak_tpl_h14.hwx; sourceTree = "<group>"; };
+		B20000000000000000000075 /* f2leak_tpl_h15.hwx */ = {isa = PBXFileReference; lastKnownFileType = file; path = f2leak_tpl_h15.hwx; sourceTree = "<group>"; };
+		B20000000000000000000076 /* f2leak_tpl_h16.hwx */ = {isa = PBXFileReference; lastKnownFileType = file; path = f2leak_tpl_h16.hwx; sourceTree = "<group>"; };
+		B20000000000000000000077 /* leak23_h13.hwx */ = {isa = PBXFileReference; lastKnownFileType = file; path = leak23_h13.hwx; sourceTree = "<group>"; };
+		B20000000000000000000078 /* leak23_h14.hwx */ = {isa = PBXFileReference; lastKnownFileType = file; path = leak23_h14.hwx; sourceTree = "<group>"; };
+		B20000000000000000000079 /* leak23_h15.hwx */ = {isa = PBXFileReference; lastKnownFileType = file; path = leak23_h15.hwx; sourceTree = "<group>"; };
+		B2000000000000000000007A /* leak23_h16.hwx */ = {isa = PBXFileReference; lastKnownFileType = file; path = leak23_h16.hwx; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -220,6 +236,14 @@
 				B2000000000000000000001B /* f2leak_tpl_h18.hwx */,
 				B2000000000000000000001D /* leak23.hwx */,
 				B2000000000000000000001F /* leak23_h18.hwx */,
+				B20000000000000000000073 /* f2leak_tpl_h13.hwx */,
+				B20000000000000000000074 /* f2leak_tpl_h14.hwx */,
+				B20000000000000000000075 /* f2leak_tpl_h15.hwx */,
+				B20000000000000000000076 /* f2leak_tpl_h16.hwx */,
+				B20000000000000000000077 /* leak23_h13.hwx */,
+				B20000000000000000000078 /* leak23_h14.hwx */,
+				B20000000000000000000079 /* leak23_h15.hwx */,
+				B2000000000000000000007A /* leak23_h16.hwx */,
 				B20000000000000000000021 /* lara_profile_signed.json */,
 			);
 			path = resources;
@@ -357,6 +381,14 @@
 				B1000000000000000000001C /* f2leak_tpl_h18.hwx in Resources */,
 				B1000000000000000000001E /* leak23.hwx in Resources */,
 				B10000000000000000000020 /* leak23_h18.hwx in Resources */,
+				B10000000000000000000073 /* f2leak_tpl_h13.hwx in Resources */,
+				B10000000000000000000074 /* f2leak_tpl_h14.hwx in Resources */,
+				B10000000000000000000075 /* f2leak_tpl_h15.hwx in Resources */,
+				B10000000000000000000076 /* f2leak_tpl_h16.hwx in Resources */,
+				B10000000000000000000077 /* leak23_h13.hwx in Resources */,
+				B10000000000000000000078 /* leak23_h14.hwx in Resources */,
+				B10000000000000000000079 /* leak23_h15.hwx in Resources */,
+				B1000000000000000000007A /* leak23_h16.hwx in Resources */,
 				B10000000000000000000022 /* lara_profile_signed.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
