@@ -1377,6 +1377,7 @@ static NSString *TryRespring(void)
 - (NSString *)route:(NSString *)path args:(NSDictionary<NSString *, NSString *> *)q
 {
     if ([path isEqualToString:@"/ping"]) return @"pong";
+    if ([path isEqualToString:@"/diag"]) return ps_lara_diag();
     if ([path isEqualToString:@"/help"]) return
         @"PerfScope HTTP control (127.0.0.1:8901)\n"
         @"  /ping\n  /status\n  /init\n  /snap\n  /probe\n"

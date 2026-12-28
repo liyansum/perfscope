@@ -2,6 +2,7 @@
 #ifndef PS_KRW_COMPAT_H
 #define PS_KRW_COMPAT_H
 
+#import <Foundation/Foundation.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -17,6 +18,9 @@ int ps_lara_init(char *errorOut, unsigned long errorCap);
 int ps_lara_rc_init(const char *processName, char *errorOut, unsigned long errorCap);
 void ps_lara_rc_destroy(void);
 int ps_lara_rc_ready(void);
+
+// Diagnostics: profile/cache state (no init attempt).
+NSString *ps_lara_diag(void);
 
 #ifdef __cplusplus
 }

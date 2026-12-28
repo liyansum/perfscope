@@ -5,6 +5,10 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdio.h>
+#include <stdarg.h>
+#include <time.h>
+#include <dispatch/dispatch.h>
 
 #include "krw.h"
 #include "libkrw.h"
@@ -19,8 +23,68 @@ static RemoteCall *gPSRemoteCall = nil;
 
 static void PSSetErr(NSString *s) { gPSErr = s ?: @""; }
 
+// ---- breadcrumb trace (Documents/ps_trace.log) -----------------------------
+static void PSTrace(const char *fmt, ...) {
+    char msg[512];
+    va_list ap; va_start(ap, fmt);
+    vsnprintf(msg, sizeof msg, fmt, ap);
+    va_end(ap);
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    if (!docs.length) return;
+    NSString *p = [docs stringByAppendingPathComponent:@"ps_trace.log"];
+    FILE *f = fopen(p.UTF8String, "a");
+    if (f) { fprintf(f, "[%llu] %s\n", (unsigned long long)(time(NULL)), msg); fclose(f); }
+}
+
+// ---- lara callback trampolines (ds_* take C function pointers) -------------
+static char gPSLastStatusC[256] = {0};
+static char gPSLastLogC[512] = {0};
+static void PSStatusCB(const char *s) { if (s) snprintf(gPSLastStatusC, sizeof gPSLastStatusC, "%s", s); }
+static void PSLogCB(const char *s) { if (s) snprintf(gPSLastLogC, sizeof gPSLastLogC, "%s", s); }
+static void PSProgressCB(double p) { (void)p; }
+
+// Mirrors laramgr.run(): lara's app calls ds_run() on a global queue after
+// registering callbacks.  We do the same (instead of running ds_run directly
+// on the HTTP handler queue).
+static int PSRunDS(void) {
+    if (ds_is_ready()) return 0;
+    ds_set_log_callback(PSLogCB);
+    ds_set_progress_callback(PSProgressCB);
+    ds_set_status_callback(PSStatusCB);
+    PSTrace("ds_run: start");
+    __block int res = -3;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        res = ds_run();
+        dispatch_semaphore_signal(sem);
+    });
+    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(180 * NSEC_PER_SEC)));
+    PSTrace("ds_run: done res=%d ready=%d status=%s", res, ds_is_ready() ? 1 : 0, gPSLastStatusC);
+    return res;
+}
+
+NSString *ps_lara_diag(void) {
+    NSMutableString *o = [NSMutableString string];
+    const char *m = lara_profile_current_machine();
+    const char *b = lara_profile_current_build();
+    [o appendFormat:@"machine=%s build=%s\n", m ?: "?", b ?: "?"];
+    [o appendFormat:@"profile_ready=%d\n", lara_profile_ready() ? 1 : 0];
+    const char *cp = lara_profile_cached_path(m, b);
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *cache = cp ? [NSString stringWithUTF8String:cp] : nil;
+    NSDictionary *attrs = cache ? [fm attributesOfItemAtPath:cache error:NULL] : nil;
+    [o appendFormat:@"cache_path=%s\ncache_exists=%d size=%llu\n", cp ?: "?", attrs ? 1 : 0,
+       attrs ? [attrs fileSize] : 0ULL];
+    NSString *bundled = [NSBundle.mainBundle pathForResource:@"lara_profile_signed" ofType:@"json"];
+    [o appendFormat:@"bundled=%d\n", bundled ? 1 : 0];
+    [o appendFormat:@"ds_ready=%d\n", ds_is_ready() ? 1 : 0];
+    [o appendFormat:@"last_status=%s\n", gPSLastStatusC];
+    return o;
+}
+
 static BOOL PSPrepareProfile(void) {
     if (lara_profile_ready()) return YES;
+    PSTrace("PSPrepareProfile: start");
     const char *m = lara_profile_current_machine();
     const char *b = lara_profile_current_build();
     const char *cpath = lara_profile_cached_path(m, b);
@@ -50,7 +114,7 @@ int ps_lara_init(char *errorOut, unsigned long errorCap) {
         if (errorOut && errorCap) snprintf(errorOut, errorCap, "%s", gPSErr.UTF8String);
         return -1;
     }
-    int r = ds_run();
+    int r = PSRunDS();
     if (r != 0) {
         PSSetErr([NSString stringWithFormat:@"ds_run rc=%d", r]);
         if (errorOut && errorCap) snprintf(errorOut, errorCap, "%s", gPSErr.UTF8String);
@@ -83,9 +147,11 @@ int ps_lara_rc_ready(void) { return gPSRemoteCall != nil; }
 // ---- legacy krw.h API ------------------------------------------------------
 
 int krw_init(krw_log_block_t logger) {
+    PSTrace("krw_init: enter ready=%d", ds_is_ready() ? 1 : 0);
     if (ds_is_ready()) return KRWStatusOK;
-    if (!PSPrepareProfile()) return KRWStatusPrimitiveFailed;
-    int r = ds_run();
+    if (!PSPrepareProfile()) { PSTrace("krw_init: profile failed: %s", gPSErr.UTF8String); return KRWStatusPrimitiveFailed; }
+    PSTrace("krw_init: profile ok, calling ds_run");
+    int r = PSRunDS();
     if (r != 0) {
         PSSetErr([NSString stringWithFormat:@"lara ds_run rc=%d", r]);
         if (logger) logger(gPSErr);
