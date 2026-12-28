@@ -34,6 +34,8 @@
 		A10000000000000000000060 /* kpf.c in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000060 /* kpf.c */; };
 		A10000000000000000000061 /* sandbox_token.m in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000062 /* sandbox_token.m */; };
 		A10000000000000000000062 /* libcompression.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = A20000000000000000000063 /* libcompression.tbd */; };
+		A10000000000000000000071 /* krw_safe.m in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000072 /* krw_safe.m */; };
+		A10000000000000000000072 /* rootshell.m in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000074 /* rootshell.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -82,6 +84,10 @@
 		A20000000000000000000062 /* sandbox_token.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = sandbox_token.m; sourceTree = "<group>"; };
 		A20000000000000000000064 /* sandbox_token.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = sandbox_token.h; sourceTree = "<group>"; };
 		A20000000000000000000063 /* libcompression.tbd */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.text-based-dylib-definition; name = libcompression.tbd; path = usr/lib/libcompression.tbd; sourceTree = SDKROOT; };
+		A20000000000000000000071 /* krw_safe.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = krw_safe.h; sourceTree = "<group>"; };
+		A20000000000000000000072 /* krw_safe.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = krw_safe.m; sourceTree = "<group>"; };
+		A20000000000000000000073 /* rootshell.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = rootshell.h; sourceTree = "<group>"; };
+		A20000000000000000000074 /* rootshell.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = rootshell.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -140,6 +146,10 @@
 				A20000000000000000000060 /* kpf.c */,
 				A20000000000000000000064 /* sandbox_token.h */,
 				A20000000000000000000062 /* sandbox_token.m */,
+				A20000000000000000000071 /* krw_safe.h */,
+				A20000000000000000000072 /* krw_safe.m */,
+				A20000000000000000000073 /* rootshell.h */,
+				A20000000000000000000074 /* rootshell.m */,
 			);
 			path = sources/krw;
 			sourceTree = "<group>";
@@ -296,6 +306,8 @@
 				A1000000000000000000000B /* target_profile.m in Sources */,
 				A10000000000000000000060 /* kpf.c in Sources */,
 				A10000000000000000000061 /* sandbox_token.m in Sources */,
+				A10000000000000000000071 /* krw_safe.m in Sources */,
+				A10000000000000000000072 /* rootshell.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

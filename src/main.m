@@ -10,6 +10,8 @@
 
 #import <objc/message.h>
 #import "krw.h"
+#import "krw_safe.h"
+#import "rootshell.h"
 #import "sandbox_token.h"
 
 #import <UIKit/UIKit.h>
@@ -744,30 +746,16 @@ static int KRWSafeWindow(uint64_t win, uint8_t out16[16])
 
 static int KRWReadRetry(uint64_t addr, void *out, size_t len)
 {
-    int rc = KRWStatusOK;
-    for (int t = 1; t <= 3; t++) {
-        rc = krw_kreadbuf(addr, out, len);
-        if (rc == KRWStatusOK) return rc;
-        NSString *le = krw_last_error() ?: @"";
-        if (![le containsString:@"no ANE resources"] && ![le containsString:@"transient"]) return rc;
-        krw_transport_quiesce(4000);
-        usleep(300 * 1000);
-    }
-    return rc;
+    // Verified tier: lara-f2's ds_kread64_checked contract (8 attempts, two
+    // identical reads) with the transient ANE backoff folded in.
+    return krws_kreadbuf(addr, out, len);
 }
 
 static int KRWWriteRetry(uint64_t addr, const void *in, size_t len)
 {
-    int rc = KRWStatusOK;
-    for (int t = 1; t <= 3; t++) {
-        rc = krw_kwritebuf(addr, in, len);
-        if (rc == KRWStatusOK) return rc;
-        NSString *le = krw_last_error() ?: @"";
-        if (![le containsString:@"no ANE resources"] && ![le containsString:@"transient"]) return rc;
-        krw_transport_quiesce(4000);
-        usleep(300 * 1000);
-    }
-    return rc;
+    // Verified tier: lara-f2's ds_kwrite64_checked contract (readback plus
+    // restore-on-failure). A failed word never stays half-written.
+    return krws_kwritebuf(addr, in, len);
 }
 
 // Reads len bytes at addr in 16-byte aligned windows (chunk size matches the
@@ -1451,10 +1439,11 @@ static NSString *TryRespring(void)
         @"  status info lasterr reinit quiesce bulkbegin bulkend armwrite sysctl snap probe\n"
         @"  kread kw (<=16B aligned)  mread mwrite (chunked + RMW + verify)\n"
         @"  save restore snaps  ps  rusage freq spin  xpaci xpacd\n"
+        @"  root root/drop whoami             — memory-only ucred uid/gid elevation\n"
+        @"  shell?cmd=  shell/listen  shell/close — command exec / interactive sh :8902\n"
         @"planned (interfaces reserved, not implemented yet):\n"
         @"  /kcall?fn=&a0..a7  — needs callable kernel primitive (not data-only krw)\n"
         @"  /rc?proc=launchd   — RemoteCall session (TaskRop / thread_ro write, needs offsets)\n"
-        @"  /shell?cmd=        — root command proxy via launchd RemoteCall\n"
         @"  /sptm              — SPTM/PTE probe & retype experiment namespace\n";
     if ([path isEqualToString:@"/reg"]) {
         NSString *filter = q[@"filter"];
@@ -1856,8 +1845,46 @@ static NSString *TryRespring(void)
         [o appendFormat:@"total=%d scanned=%d", n, seen];
         return o;
     }
+    // ---- memory-only root shell -------------------------------------------
+    // /root            walk allproc -> proc_ro -> ucred and zero this
+    //                  process's uid/gid cluster in place (no file writes)
+    // /root/drop       restore the saved original uid/gid values
+    // /whoami          uid/euid/gid + located kernel pointers
+    // /shell?cmd=...   run one command, stdout+stderr returned
+    // /shell/listen    interactive /bin/sh on 127.0.0.1:8902
+    // /shell/close     stop the listener
+    if ([path isEqualToString:@"/root"]) {
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        NSString *detail = nil;
+        NSString *res = rs_root_elevate(&detail);
+        return [NSString stringWithFormat:@"%@\n%@", res, detail ?: @""];
+    }
+    if ([path isEqualToString:@"/root/drop"]) return rs_root_drop();
+    if ([path isEqualToString:@"/whoami"]) return rs_status();
+    if ([path isEqualToString:@"/shell"]) {
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        NSString *cmd = q[@"cmd"];
+        if (!cmd.length) return @"usage: /shell?cmd=id";
+        int st = -1;
+        NSString *out = rs_run_command(cmd, &st, 30.0);
+        return [NSString stringWithFormat:@"$ %@\n%@\n[exit=%d uid=%d]",
+                cmd, out ?: @"", st, getuid()];
+    }
+    if ([path isEqualToString:@"/shell/listen"]) {
+        uint16_t port = (uint16_t)strtoul((q[@"port"] ?: @"8902").UTF8String, NULL, 0);
+        if (!port) port = 8902;
+        NSString *err = nil;
+        if (!rs_shell_listen(port, &err))
+            return [NSString stringWithFormat:@"shell listen failed: %@", err ?: @"?"];
+        return [NSString stringWithFormat:
+                @"root shell listening on 127.0.0.1:%u (nc 127.0.0.1 %u from iSH)", port, port];
+    }
+    if ([path isEqualToString:@"/shell/close"]) {
+        rs_shell_close();
+        return @"root shell listener closed";
+    }
     if ([path isEqualToString:@"/kcall"] || [path isEqualToString:@"/rc"] ||
-        [path isEqualToString:@"/shell"] || [path isEqualToString:@"/sptm"])
+        [path isEqualToString:@"/sptm"])
         return @"reserved: not implemented in data-only krw build (see /features)";
     if ([path isEqualToString:@"/respring"]) {
         return TryRespring();
