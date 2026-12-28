@@ -39,8 +39,9 @@ static void PSTrace(const char *fmt, ...) {
 // ---- lara callback trampolines (ds_* take C function pointers) -------------
 static char gPSLastStatusC[256] = {0};
 static char gPSLastLogC[512] = {0};
-static void PSStatusCB(const char *s) { if (s) snprintf(gPSLastStatusC, sizeof gPSLastStatusC, "%s", s); }
-static void PSLogCB(const char *s) { if (s) snprintf(gPSLastLogC, sizeof gPSLastLogC, "%s", s); }
+static void PSTrace(const char *fmt, ...);
+static void PSStatusCB(const char *s) { if (s) { snprintf(gPSLastStatusC, sizeof gPSLastStatusC, "%s", s); PSTrace("status: %s", s); } }
+static void PSLogCB(const char *s) { if (s) { snprintf(gPSLastLogC, sizeof gPSLastLogC, "%s", s); PSTrace("log: %s", s); } }
 static void PSProgressCB(double p) { (void)p; }
 
 // Mirrors laramgr.run(): lara's app calls ds_run() on a global queue after
@@ -48,6 +49,7 @@ static void PSProgressCB(double p) { (void)p; }
 // on the HTTP handler queue).
 static int PSRunDS(void) {
     if (ds_is_ready()) return 0;
+    PSTrace("ds_run: setting callbacks");
     ds_set_log_callback(PSLogCB);
     ds_set_progress_callback(PSProgressCB);
     ds_set_status_callback(PSStatusCB);
@@ -100,11 +102,14 @@ static BOOL PSPrepareProfile(void) {
             }
         }
     }
+    PSTrace("PSPrepareProfile: cache step done, calling lara_profile_init");
     if (!lara_profile_init(NULL, NULL)) {
+        PSTrace("PSPrepareProfile: lara_profile_init FAILED");
         PSSetErr([NSString stringWithFormat:@"lara_profile_init failed (%s/%s)",
                   m ?: "?", b ?: "?"]);
         return NO;
     }
+    PSTrace("PSPrepareProfile: profile ready OK");
     return YES;
 }
 
@@ -288,3 +293,17 @@ BOOL rs_shell_listen(uint16_t port, NSString **error) {
     return NO;
 }
 void rs_shell_close(void) {}
+
+NSString *ps_lara_trace(void) {
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *p = [docs stringByAppendingPathComponent:@"ps_trace.log"];
+    NSString *all = [NSString stringWithContentsOfFile:p encoding:NSUTF8StringEncoding error:NULL];
+    if (!all || all.length == 0) return @"(no trace)";
+    NSArray<NSString *> *lines = [all componentsSeparatedByString:@"\n"];
+    NSUInteger n = lines.count;
+    NSUInteger from = n > 60 ? n - 60 : 0;
+    NSArray<NSString *> *tail = [lines subarrayWithRange:NSMakeRange(from, n - from)];
+    return [tail componentsJoinedByString:@"\n"];
+}
+
+void ps_trace_mark(const char *msg) { PSTrace("mark: %s", msg ?: "?"); }

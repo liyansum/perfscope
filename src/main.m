@@ -1378,6 +1378,7 @@ static NSString *TryRespring(void)
 {
     if ([path isEqualToString:@"/ping"]) return @"pong";
     if ([path isEqualToString:@"/diag"]) return ps_lara_diag();
+    if ([path isEqualToString:@"/trace"]) return ps_lara_trace();
     if ([path isEqualToString:@"/help"]) return
         @"PerfScope HTTP control (127.0.0.1:8901)\n"
         @"  /ping\n  /status\n  /init\n  /snap\n  /probe\n"
@@ -1486,8 +1487,12 @@ static NSString *TryRespring(void)
                 self.busy ? 1 : 0, (unsigned long)self.hb,
                 gBulkCursor, gBulkWindows, gBulkRestarts,
                 gBulkStartedMs ? (KRWNowMs() - gBulkStartedMs) : 0ULL];
-    if ([path isEqualToString:@"/init"])
-        return [self ensureKrw] ? @"krw ok" : @"krw fail";
+    if ([path isEqualToString:@"/init"]) {
+        ps_trace_mark("/init enter");
+        BOOL ok = [self ensureKrw];
+        ps_trace_mark(ok ? "/init done ok" : "/init done fail");
+        return ok ? @"krw ok" : @"krw fail";
+    }
     if ([path isEqualToString:@"/snap"]) {
         NSMutableArray<NSString *> *L = [NSMutableArray array];
         SnapLines(L);

@@ -21,6 +21,8 @@ int ps_lara_rc_ready(void);
 
 // Diagnostics: profile/cache state (no init attempt).
 NSString *ps_lara_diag(void);
+NSString *ps_lara_trace(void);
+void ps_trace_mark(const char *msg);
 
 #ifdef __cplusplus
 }
