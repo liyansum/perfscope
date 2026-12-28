@@ -47,6 +47,7 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build > /tmp/xcbuild.log 2>&1 || {
               grep -E "error:" /tmp/xcbuild.log | sort -u | head -60
+              grep -A25 "Undefined symbols" /tmp/xcbuild.log | head -60
               tail -5 /tmp/xcbuild.log
               exit 1
             }
