@@ -723,24 +723,11 @@ static void KRWBulkResetExplicit(void)
 
 static int KRWSafeWindow(uint64_t win, uint8_t out16[16])
 {
-    if (!gBulkStartedMs) { gBulkStartedMs = KRWNowMs(); gBulkCursor = 0; gBulkWindows = 0; }
-    if (gBulkCursor && win < gBulkCursor) {
-        gBulkBlockMsg = [NSString stringWithFormat:
-            @"bulk backward refused: cursor=0x%llx target=0x%llx → call /bulkreset then retry",
-            gBulkCursor, win];
-        return KRWStatusOutOfRange;
-    }
-    if (KRWNowMs() - gBulkStartedMs > 20ULL * 60ULL * 1000ULL || gBulkWindows > 200000UL) {
-        gBulkBlockMsg = @"bulk session budget reached → call /bulkreset";
-        return KRWStatusOutOfRange;
-    }
+    // lara-f2 engine: the socket carrier is a plain kernel copy (no
+    // host_statistics64 transient-zero window, no ANE "window" retarget).
+    // The Terminus-era monotonic cursor guard is retired on this branch:
+    // any address can be read in any order.
     int rc = KRWReadRetry(win, out16, 16);
-    if (rc != KRWStatusOK) {
-        NSString *le = krw_last_error() ?: @"";
-        if ([le containsString:@"bulk session"] || [le containsString:@"window limit"]) {
-            gBulkBlockMsg = [NSString stringWithFormat:@"%@ → call /bulkreset", le];
-        }
-    }
     if (rc == KRWStatusOK) { gBulkCursor = win; gBulkWindows++; }
     return rc;
 }
