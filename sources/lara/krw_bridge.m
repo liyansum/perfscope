@@ -7,7 +7,6 @@
 
 #include "krw_bridge.h"
 #include "libkrw.h"
-#include "persistence.h"
 #include "utils.h"
 #include "xpaci.h"
 #include "offsets.h"
