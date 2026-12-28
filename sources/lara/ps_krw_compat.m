@@ -202,9 +202,11 @@ int ps_lara_rc_system(const char *cmd, uint64_t *retOut,
         if (errorOut) snprintf(errorOut, errorCap, "remote_write of cmd failed");
         return -3;
     }
+    void *sysfn = dlsym(RTLD_DEFAULT, "system");
+    if (!sysfn) { if (errorOut) snprintf(errorOut, errorCap, "dlsym(system) failed"); return -4; }
     uint64_t sargs[1] = {mem};
     uint64_t r = (uint64_t)[gPSRemoteCall doRemoteCallStableWithTimeout:4000
-                     functionName:(char *)"system" functionPointer:(void *)system args:sargs argCount:1];
+                     functionName:(char *)"system" functionPointer:sysfn args:sargs argCount:1];
     uint64_t uargs[2] = {mem, 0x4000};
     [gPSRemoteCall doRemoteCallStableWithTimeout:1500 functionName:(char *)"munmap"
                                 functionPointer:(void *)munmap args:uargs argCount:2];
