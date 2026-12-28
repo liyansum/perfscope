@@ -228,6 +228,11 @@
 				A20000000000000000000070 /* read_h12_t237_template.hwx */,
 				A2000000000000000000002E /* zero_h12_template.hwx */,
 				A20000000000000000000015 /* zero_h18_template.hwx */,
+				B20000000000000000000019 /* f2leak_tpl.hwx */,
+				B2000000000000000000001B /* f2leak_tpl_h18.hwx */,
+				B2000000000000000000001D /* leak23.hwx */,
+				B2000000000000000000001F /* leak23_h18.hwx */,
+				B20000000000000000000021 /* lara_profile_signed.json */,
 			);
 			path = resources;
 			sourceTree = "<group>";
