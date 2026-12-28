@@ -302,6 +302,51 @@ static BOOL PSSetStructKVC(RemoteCall *rc, uint64_t obj, const char *key, const 
     return PSMsg(rc, obj, "setValue:forKey:", val, k, 0) != 0;
 }
 
+// Invoke [obj selName:...] on the TARGET process's MAIN THREAD via NSInvocation.
+// UIKit requires window creation on the main thread; our Terminus session runs on
+// a non-main thread, so objc_msgSend straight from it returns nil for UIWindow init.
+// (Same technique Cyanide's r_msg2_main uses.)
+static uint64_t PSMainMsg(RemoteCall *rc, uint64_t obj, const char *selName,
+                          int nargs, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
+    if (!obj || !selName) return 0;
+    uint64_t sel = PSSel(rc, selName);
+    if (!sel) return 0;
+    uint64_t sig = PSMsg(rc, obj, "methodSignatureForSelector:", sel, 0, 0);
+    if (!sig) return 0;
+    uint64_t clsInv = PSCls(rc, "NSInvocation");
+    if (!clsInv) return 0;
+    uint64_t a[3] = {clsInv, PSSel(rc, "invocationWithMethodSignature:"), sig};
+    uint64_t inv = PSRC(rc, "objc_msgSend", a, 3);
+    if (!inv) return 0;
+    PSMsg(rc, inv, "setTarget:", obj, 0, 0);
+    PSMsg(rc, inv, "setSelector:", sel, 0, 0);
+    uint64_t vals[4] = {a0, a1, a2, a3};
+    for (int i = 0; i < nargs && i < 4; i++) {
+        if (gPSUIScratchUsed + 16 > 0x400000) return 0;
+        uint64_t addr = gPSUIScratch + gPSUIScratchUsed;
+        gPSUIScratchUsed += 16;
+        [rc remote_write:addr from:&vals[i] size:8];
+        PSMsg(rc, inv, "setArgument:atIndex:", addr, (uint64_t)(i + 2), 0);
+    }
+    PSMsg(rc, inv, "retainArguments", 0, 0, 0);
+    uint64_t selInvoke = PSSel(rc, "invoke");
+    uint64_t selPerf = PSSel(rc, "performSelectorOnMainThread:withObject:waitUntilDone:");
+    if (!selInvoke || !selPerf) return 0;
+    uint64_t ap[5] = {inv, selPerf, selInvoke, 0, 1};
+    PSRC(rc, "objc_msgSend", ap, 5);
+    uint64_t rvAddr = gPSUIScratchUsed + gPSUIScratch;
+    if (gPSUIScratchUsed + 16 <= 0x400000) {
+        gPSUIScratchUsed += 16;
+        uint64_t z = 0;
+        [rc remote_write:rvAddr from:&z size:8];
+        PSMsg(rc, inv, "getReturnValue:", rvAddr, 0, 0);
+        uint64_t rv = 0;
+        [rc remote_read:&rv from:rvAddr size:8];
+        return rv;
+    }
+    return 0;
+}
+
 int ps_lara_rcui_show(NSArray<NSString *> *paths, double x, double y, double w, double h,
                       char *err, unsigned long cap) {
     if (err && cap) err[0] = 0;
@@ -324,22 +369,9 @@ int ps_lara_rcui_show(NSArray<NSString *> *paths, double x, double y, double w, 
     if (!scene) { snprintf(err, cap, "no windowScene app=0x%llx keyWin=0x%llx", app, keyWin); return -5; }
     uint64_t clsWin = PSCls(rc, "UIWindow");
     if (!clsWin) { snprintf(err, cap, "objc_getClass(UIWindow) failed"); return -3; }
-    uint64_t winAlloc = PSMsg(rc, clsWin, "alloc", 0, 0, 0);
+    uint64_t winAlloc = PSMainMsg(rc, clsWin, "alloc", 0, 0, 0, 0, 0);
     if (!winAlloc) { snprintf(err, cap, "UIWindow alloc failed"); return -4; }
-    uint64_t selInit = PSSel(rc, "initWithWindowScene:");
-    uint64_t aInit[3] = {winAlloc, selInit, scene};
-    uint64_t win = PSRC(rc, "objc_msgSend", aInit, 3);
-    if (!win) {
-        // UIKit requires window creation on the main thread; our Terminus session
-        // runs on the active CPU thread, so redo the init via performSelectorOnMainThread.
-        uint64_t selPerf = PSSel(rc, "performSelectorOnMainThread:withObject:waitUntilDone:");
-        if (selPerf) {
-            uint64_t aPerf[5] = {winAlloc, selPerf, selInit, scene, 1};
-            PSRC(rc, "objc_msgSend", aPerf, 5);
-            uint64_t ws = PSMsg(rc, winAlloc, "windowScene", 0, 0, 0);
-            if (ws) win = winAlloc;
-        }
-    }
+    uint64_t win = PSMainMsg(rc, winAlloc, "initWithWindowScene:", 1, scene, 0, 0, 0);
     if (!win) { snprintf(err, cap, "UIWindow initWithWindowScene failed app=0x%llx keyWin=0x%llx scene=0x%llx winAlloc=0x%llx", app, keyWin, scene, winAlloc); return -5; }
     // frame = {{x,y},{w,h}}
     double fr[4] = {x, y, w, h};
@@ -349,11 +381,11 @@ int ps_lara_rcui_show(NSArray<NSString *> *paths, double x, double y, double w, 
     // windowLevel: high via KVC (NSNumber) so it floats above the UI
     uint64_t nl = PSNum(rc, 1000);
     uint64_t kw = PSUIStr(rc, @"windowLevel");
-    PSMsg(rc, win, "setValue:forKey:", nl, kw, 0);
+    PSMainMsg(rc, win, "setValue:forKey:", 2, nl, kw, 0, 0);
     // userInteractionEnabled = NO
     uint64_t n0 = PSNum(rc, 0);
-    PSMsg(rc, win, "setValue:forKey:", n0, PSUIStr(rc, @"userInteractionEnabled"), 0);
-    PSMsg(rc, win, "setValue:forKey:", n0, PSUIStr(rc, @"hidden"), 0);   // hidden until ready
+    PSMainMsg(rc, win, "setValue:forKey:", 2, n0, PSUIStr(rc, @"userInteractionEnabled"), 0, 0);
+    PSMainMsg(rc, win, "setValue:forKey:", 2, n0, PSUIStr(rc, @"hidden"), 0, 0);   // hidden until ready
 
     // UIImageView
     uint64_t clsIV = PSCls(rc, "UIImageView");
@@ -396,12 +428,12 @@ int ps_lara_rcui_show(NSArray<NSString *> *paths, double x, double y, double w, 
     uint64_t nr = PSNum(rc, 0);
     PSMsg(rc, iv, "setValue:forKey:", nr, PSUIStr(rc, @"animationRepeatCount"), 0);
 
-    PSMsg(rc, iv, "startAnimating", 0, 0, 0);
-    PSMsg(rc, win, "addSubview:", iv, 0, 0);
+    PSMainMsg(rc, iv, "startAnimating", 0, 0, 0, 0, 0);
+    PSMainMsg(rc, win, "addSubview:", 1, iv, 0, 0, 0);
 
-    PSMsg(rc, win, "makeKeyAndVisible", 0, 0, 0);
+    PSMainMsg(rc, win, "makeKeyAndVisible", 0, 0, 0, 0, 0);
     uint64_t n1 = PSNum(rc, 1);
-    PSMsg(rc, win, "setValue:forKey:", n1, PSUIStr(rc, @"hidden"), 0);
+    PSMainMsg(rc, win, "setValue:forKey:", 2, n1, PSUIStr(rc, @"hidden"), 0, 0);
 
     gPSUIWindow = win; gPSUIImgView = iv;
     return 0;
