@@ -382,6 +382,15 @@
 				B10000000000000000000014 /* thread.m in Sources */,
 				B10000000000000000000016 /* vm.m in Sources */,
 				B10000000000000000000018 /* findcachedataoff.m in Sources */,
+				B10000000000000000000064 /* apfs.m in Sources */,
+				B10000000000000000000065 /* rc.m in Sources */,
+				B10000000000000000000066 /* sbx.m in Sources */,
+				B10000000000000000000067 /* vfs.m in Sources */,
+				B10000000000000000000068 /* vnode.m in Sources */,
+				B1000000000000000000006F /* decrypt.m in Sources */,
+				B10000000000000000000070 /* persistence.m in Sources */,
+				B10000000000000000000071 /* tweetnacl.c in Sources */,
+				B10000000000000000000072 /* lara_ed25519.c in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
