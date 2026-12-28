@@ -1,0 +1,179 @@
+// ps_krw_compat.m — implements the legacy krw.h API on top of the lara-f2
+// engine (libkrw.m + krw_bridge.m + TaskRop RemoteCall).  The old Terminus
+// sources are no longer compiled into the app.
+#import <Foundation/Foundation.h>
+#include <stdint.h>
+#include <string.h>
+#include <stdlib.h>
+
+#include "krw.h"
+#include "libkrw.h"
+#include "krw_bridge.h"
+#include "offsets.h"
+#include "offsets_profile.h"
+#include "ps_krw_compat.h"
+#import "RemoteCall.h"
+
+static NSString *gPSErr = @"";
+static RemoteCall *gPSRemoteCall = nil;
+
+static void PSSetErr(NSString *s) { gPSErr = s ?: @""; }
+
+static BOOL PSPrepareProfile(void) {
+    if (lara_profile_ready()) return YES;
+    const char *m = lara_profile_current_machine();
+    const char *b = lara_profile_current_build();
+    const char *cpath = lara_profile_cached_path(m, b);
+    if (cpath && cpath[0]) {
+        NSString *cache = [NSString stringWithUTF8String:cpath];
+        NSFileManager *fm = NSFileManager.defaultManager;
+        if (![fm fileExistsAtPath:cache]) {
+            NSString *bundled = [NSBundle.mainBundle pathForResource:@"lara_profile_signed" ofType:@"json"];
+            if (bundled) {
+                [fm createDirectoryAtPath:cache.stringByDeletingLastPathComponent
+                    withIntermediateDirectories:YES attributes:nil error:NULL];
+                [fm copyItemAtPath:bundled toPath:cache error:NULL];
+            }
+        }
+    }
+    if (!lara_profile_init(NULL, NULL)) {
+        PSSetErr([NSString stringWithFormat:@"lara_profile_init failed (%s/%s)",
+                  m ?: "?", b ?: "?"]);
+        return NO;
+    }
+    return YES;
+}
+
+int ps_lara_init(char *errorOut, unsigned long errorCap) {
+    if (ds_is_ready()) return 0;
+    if (!PSPrepareProfile()) {
+        if (errorOut && errorCap) snprintf(errorOut, errorCap, "%s", gPSErr.UTF8String);
+        return -1;
+    }
+    int r = ds_run();
+    if (r != 0) {
+        PSSetErr([NSString stringWithFormat:@"ds_run rc=%d", r]);
+        if (errorOut && errorCap) snprintf(errorOut, errorCap, "%s", gPSErr.UTF8String);
+        return r;
+    }
+    return 0;
+}
+
+int ps_lara_rc_init(const char *processName, char *errorOut, unsigned long errorCap) {
+    if (!ds_is_ready()) { if (errorOut) snprintf(errorOut, errorCap, "krw not ready"); return -1; }
+    if (!processName || !processName[0]) processName = "SpringBoard";
+    if (gPSRemoteCall) { return 0; }
+    NSString *p = [NSString stringWithUTF8String:processName];
+    RemoteCall *rc = [[RemoteCall alloc] initWithProcess:p useMigFilterBypass:NO];
+    if (!rc) {
+        NSString *e = [RemoteCall lastInitError] ?: @"RemoteCall init failed";
+        if (errorOut && errorCap) snprintf(errorOut, errorCap, "%s", e.UTF8String);
+        return -1;
+    }
+    gPSRemoteCall = rc;
+    return 0;
+}
+
+void ps_lara_rc_destroy(void) {
+    if (gPSRemoteCall) { [gPSRemoteCall destroyRemoteCall]; gPSRemoteCall = nil; }
+}
+
+int ps_lara_rc_ready(void) { return gPSRemoteCall != nil; }
+
+// ---- legacy krw.h API ------------------------------------------------------
+
+int krw_init(krw_log_block_t logger) {
+    if (ds_is_ready()) return KRWStatusOK;
+    if (!PSPrepareProfile()) return KRWStatusPrimitiveFailed;
+    int r = ds_run();
+    if (r != 0) {
+        PSSetErr([NSString stringWithFormat:@"lara ds_run rc=%d", r]);
+        if (logger) logger(gPSErr);
+        return KRWStatusPrimitiveFailed;
+    }
+    return KRWStatusOK;
+}
+
+int krw_deinit(void) {
+    ps_lara_rc_destroy();
+    ds_fini();
+    return 0;
+}
+
+BOOL krw_is_ready(void) { return ds_is_ready(); }
+
+int krw_kreadbuf(uint64_t kaddr, void *output, size_t size) {
+    if (!ds_is_ready()) return KRWStatusNotReady;
+    int r = kread_buf(kaddr, output, size);
+    if (r != 0) { PSSetErr([NSString stringWithFormat:@"kread_buf 0x%llx len %zu rc=%d",
+                            kaddr, size, r]); return KRWStatusPrimitiveFailed; }
+    return KRWStatusOK;
+}
+
+int krw_kwritebuf(uint64_t kaddr, const void *input, size_t size) {
+    if (!ds_is_ready()) return KRWStatusNotReady;
+    int r = kwrite_buf(kaddr, input, size);
+    if (r != 0) { PSSetErr([NSString stringWithFormat:@"kwrite_buf 0x%llx len %zu rc=%d",
+                            kaddr, size, r]); return KRWStatusPrimitiveFailed; }
+    return KRWStatusOK;
+}
+
+int krw_kread_bulk_session_begin(void) { return KRWStatusOK; }
+int krw_kread_bulk_session_end(void) { return KRWStatusOK; }
+int krw_transport_quiesce(uint32_t timeout_ms) { (void)timeout_ms; return KRWStatusOK; }
+
+int krw_kwrite64_exact(uint64_t kaddr, uint64_t value) {
+    return kwrite64(kaddr, value) == 0 ? KRWStatusOK : KRWStatusPrimitiveFailed;
+}
+
+int krw_kzero64(uint64_t kaddr) { return krw_kwrite64_exact(kaddr, 0); }
+
+int krw_kmax64(uint64_t kaddr, uint64_t value) {
+    uint64_t old = 0;
+    if (kread64(kaddr, &old) != 0) return KRWStatusPrimitiveFailed;
+    if (old >= value) return KRWStatusOK;
+    return krw_kwrite64_exact(kaddr, value);
+}
+
+int krw_kwrite64_observed(uint64_t kaddr, uint64_t value) {
+    if (krw_kwrite64_exact(kaddr, value) != KRWStatusOK) return KRWStatusPrimitiveFailed;
+    uint64_t back = 0;
+    if (kread64(kaddr, &back) != 0 || back != value) return KRWStatusVerificationFailed;
+    return KRWStatusOK;
+}
+
+int krw_run_probe(void) { return ds_is_ready() ? KRWStatusOK : KRWStatusNotReady; }
+int krw_run_bulk_probe(void) { return krw_run_probe(); }
+
+KRWInfo krw_info(void) {
+    KRWInfo i; memset(&i, 0, sizeof i);
+    if (ds_is_ready()) {
+        i.kernelSlide = kslide();
+        i.kernelBase = kbase();
+    } else {
+        const krw_ctx_t *c = krw_ctx();
+        if (c) { i.kernelSlide = c->slide; i.kernelBase = c->kernel_base; }
+    }
+    i.readableBase = 0xffff800000000000ULL;
+    i.readableSize = 0x7fffffffffffULL;
+    i.primitiveReadSize = 8;
+    i.sourceGuardSize = 48;
+    i.bulkReadWindowSize = 16;
+    i.capabilities = KRWCapabilityArbitraryMappedRead | KRWCapabilityArbitraryMappedWrite;
+    return i;
+}
+
+BOOL krw_process_layout(KRWProcessLayout *layout) {
+    if (!layout) return NO;
+    if (!gProfileExtra.allproc) return NO;
+    memset(layout, 0, sizeof *layout);
+    layout->allproc = gProfileExtra.allproc;
+    layout->procPidOffset = off_proc_p_pid;
+    layout->procROOffset = off_proc_p_proc_ro;
+    layout->procROCredOffset = off_proc_ro_p_ucred;
+    layout->credLabelOffset = off_ucred_cr_label;
+    layout->labelSandboxOffset = off_label_l_perpolicy_sandbox;
+    return YES;
+}
+
+NSString *krw_last_error(void) { return gPSErr ?: @""; }

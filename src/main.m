@@ -10,6 +10,7 @@
 
 #import <objc/message.h>
 #import "krw.h"
+#import "ps_krw_compat.h"
 #import "krw_safe.h"
 #import "rootshell.h"
 #import "sandbox_token.h"
@@ -1883,8 +1884,15 @@ static NSString *TryRespring(void)
         rs_shell_close();
         return @"root shell listener closed";
     }
-    if ([path isEqualToString:@"/kcall"] || [path isEqualToString:@"/rc"] ||
-        [path isEqualToString:@"/sptm"])
+    if ([path isEqualToString:@"/rc"]) {
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        NSString *proc = q[@"proc"] ?: @"SpringBoard";
+        char err[256] = {0};
+        int cr = ps_lara_rc_init(proc.UTF8String, err, sizeof err);
+        if (cr != 0) return [NSString stringWithFormat:@"RemoteCall init failed: %s", err];
+        return [NSString stringWithFormat:@"RemoteCall init OK on %@ (rc_ready=%d)", proc, ps_lara_rc_ready()];
+    }
+    if ([path isEqualToString:@"/kcall"] || [path isEqualToString:@"/sptm"])
         return @"reserved: not implemented in data-only krw build (see /features)";
     if ([path isEqualToString:@"/respring"]) {
         return TryRespring();
