@@ -58,6 +58,7 @@
 		B10000000000000000000066 /* sbx.m in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000066 /* sbx.m */; };
 		B10000000000000000000067 /* vfs.m in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000067 /* vfs.m */; };
 		B10000000000000000000068 /* vnode.m in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000068 /* vnode.m */; };
+		B1000000000000000000006F /* decrypt.m in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000006F /* decrypt.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -132,6 +133,7 @@
 		B20000000000000000000066 /* sbx.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = sbx.m; sourceTree = "<group>"; };
 		B20000000000000000000067 /* vfs.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = vfs.m; sourceTree = "<group>"; };
 		B20000000000000000000068 /* vnode.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = vnode.m; sourceTree = "<group>"; };
+		B2000000000000000000006F /* decrypt.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = decrypt.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -275,6 +277,7 @@
 				B20000000000000000000009 /* offsets_storage.c */,
 				B2000000000000000000000B /* ps_krw_compat.m */,
 				B40000000000000000000002 /* TaskRop */,
+				B2000000000000000000006F /* decrypt.m */,
 				B40000000000000000000003 /* pe */,
 			);
 			path = sources/lara;
