@@ -1504,6 +1504,15 @@ static NSString *TryRespring(void)
         self.writeArmed = [q[@"ok"] isEqualToString:@"1"];
         return self.writeArmed ? @"write ARMED (/kw 可用)" : @"write disarmed";
     }
+    if ([path isEqualToString:@"/kill"]) {
+        pid_t kp = (pid_t)[q[@"pid"] intValue];
+        int ksig = q[@"sig"].length ? [q[@"sig"] intValue] : 15;
+        if (kp <= 0) return @"usage: /kill?pid=N[&sig=15]";
+        errno = 0;
+        int kret = kill(kp, ksig);
+        int ke = errno;
+        return [NSString stringWithFormat:@"kill(%d, %d) -> %d errno=%d (%s)", kp, ksig, kret, ke, strerror(ke)];
+    }
     if ([path isEqualToString:@"/sysctl"]) {
         NSString *name = q[@"name"];
         if (!name.length) return @"usage: /sysctl?name=hw.machine";
