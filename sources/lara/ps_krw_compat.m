@@ -566,4 +566,9 @@ NSString *ps_lara_trace(void) {
 void ps_trace_mark(const char *msg) { PSTrace("mark: %s", msg ?: "?"); }
 
 int ps_lara_ready(void) { return ds_is_ready() ? 1 : 0; }
-void ps_lara_shutdown(void) { ds_fini(); }
+void ps_lara_shutdown(void) {
+    // 必须先撤掉 RemoteCall（还 SpringBoard 线程的 exception port / exc_guard），
+    // 否则 app 退出后 SpringBoard 会 respring/重启。
+    ps_lara_rc_destroy();
+    ds_fini();
+}
