@@ -53,6 +53,11 @@
 		B1000000000000000000001E /* leak23.hwx in Resources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000001D /* leak23.hwx */; };
 		B10000000000000000000020 /* leak23_h18.hwx in Resources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000001F /* leak23_h18.hwx */; };
 		B10000000000000000000022 /* lara_profile_signed.json in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000021 /* lara_profile_signed.json */; };
+		B10000000000000000000064 /* apfs.m in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000064 /* apfs.m */; };
+		B10000000000000000000065 /* rc.m in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000065 /* rc.m */; };
+		B10000000000000000000066 /* sbx.m in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000066 /* sbx.m */; };
+		B10000000000000000000067 /* vfs.m in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000067 /* vfs.m */; };
+		B10000000000000000000068 /* vnode.m in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000068 /* vnode.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -122,6 +127,11 @@
 		B2000000000000000000001D /* leak23.hwx */ = {isa = PBXFileReference; lastKnownFileType = file; path = leak23.hwx; sourceTree = "<group>"; };
 		B2000000000000000000001F /* leak23_h18.hwx */ = {isa = PBXFileReference; lastKnownFileType = file; path = leak23_h18.hwx; sourceTree = "<group>"; };
 		B20000000000000000000021 /* lara_profile_signed.json */ = {isa = PBXFileReference; lastKnownFileType = file; path = lara_profile_signed.json; sourceTree = "<group>"; };
+		B20000000000000000000064 /* apfs.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = apfs.m; sourceTree = "<group>"; };
+		B20000000000000000000065 /* rc.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = rc.m; sourceTree = "<group>"; };
+		B20000000000000000000066 /* sbx.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = sbx.m; sourceTree = "<group>"; };
+		B20000000000000000000067 /* vfs.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = vfs.m; sourceTree = "<group>"; };
+		B20000000000000000000068 /* vnode.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = vnode.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -265,6 +275,7 @@
 				B20000000000000000000009 /* offsets_storage.c */,
 				B2000000000000000000000B /* ps_krw_compat.m */,
 				B40000000000000000000002 /* TaskRop */,
+				B40000000000000000000003 /* pe */,
 			);
 			path = sources/lara;
 			sourceTree = "<group>";
@@ -280,6 +291,18 @@
 				B20000000000000000000017 /* findcachedataoff.m */,
 			);
 			path = TaskRop;
+			sourceTree = "<group>";
+		};
+		B40000000000000000000003 /* pe */ = {
+			isa = PBXGroup;
+			children = (
+				B20000000000000000000064 /* apfs.m */,
+				B20000000000000000000065 /* rc.m */,
+				B20000000000000000000066 /* sbx.m */,
+				B20000000000000000000067 /* vfs.m */,
+				B20000000000000000000068 /* vnode.m */,
+			);
+			path = pe;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
