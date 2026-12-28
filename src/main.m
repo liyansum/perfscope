@@ -1060,6 +1060,7 @@ static NSString *TryRespring(void)
 @property(nonatomic) BOOL tokensReady;
 @property(nonatomic) int httpFd;
 @property(nonatomic) dispatch_source_t httpSrc;
+@property(nonatomic) dispatch_queue_t httpQueue;
 @property(nonatomic) BOOL writeArmed;
 @property(nonatomic) BOOL bulkReady;
 @property(nonatomic) NSMutableArray<NSString *> *inbox;
@@ -1103,6 +1104,14 @@ static NSString *TryRespring(void)
     self.output.text = [self header];
     self.inbox = [NSMutableArray array];
     self.logLock = [NSLock new];
+
+    // lifecycle: restore the lara socket carrier before iOS can SIGKILL us
+    // (app-switcher force quit) — otherwise closing the carrier socket hits
+    // sbflush() with a wedged socket buffer and panics the whole device.
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    [nc addObserver:self selector:@selector(appWillResignActive) name:UIApplicationWillResignActiveNotification object:nil];
+    [nc addObserver:self selector:@selector(appDidEnterBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [nc addObserver:self selector:@selector(appWillTerminate) name:UIApplicationWillTerminateNotification object:nil];
 
     self.krwInitButton = [self mkButton:@"① 初始化内核 (Terminus krw)" sel:@selector(tapInit)];
     self.snapButton = [self mkButton:@"② 读取性能快照（温度/电压/电流/电池/限频）" sel:@selector(tapSnap)];
@@ -1310,6 +1319,7 @@ static NSString *TryRespring(void)
     }
     self.httpFd = fd;
     dispatch_queue_t hq = dispatch_queue_create("perfscope.http", DISPATCH_QUEUE_SERIAL);
+    self.httpQueue = hq;
     dispatch_source_t src = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)fd, 0,
                                                    dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
     self.httpSrc = src;
@@ -1928,6 +1938,26 @@ static NSString *TryRespring(void)
     }
     return @"unknown endpoint; see /help";
 }
+
+
+#pragma mark - lifecycle (socket-carrier teardown)
+
+- (void)lifecycleTeardown:(NSString *)why
+{
+    if (!self.krwReady && !ps_lara_ready()) return;
+    if (!self.httpQueue) return;
+    dispatch_async(self.httpQueue, ^{
+        if (!self.krwReady && !ps_lara_ready()) return;
+        [self log:[NSString stringWithFormat:@"lifecycle(%@): ds_fini → 恢复 socket carrier", why]];
+        ps_lara_shutdown();
+        self.krwReady = NO;
+        self.bulkReady = NO;
+    });
+}
+
+- (void)appWillResignActive { [self lifecycleTeardown:@"willResignActive"]; }
+- (void)appDidEnterBackground { [self lifecycleTeardown:@"didEnterBackground"]; }
+- (void)appWillTerminate { [self lifecycleTeardown:@"willTerminate"]; }
 
 @end
 

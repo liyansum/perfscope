@@ -21,6 +21,10 @@ int ps_lara_rc_ready(void);
 
 // Diagnostics: profile/cache state (no init attempt).
 NSString *ps_lara_diag(void);
+
+// Lifecycle: ds_is_ready() / ds_fini() (restores the kernel socket carrier).
+int ps_lara_ready(void);
+void ps_lara_shutdown(void);
 NSString *ps_lara_trace(void);
 void ps_trace_mark(const char *msg);
 

@@ -307,3 +307,6 @@ NSString *ps_lara_trace(void) {
 }
 
 void ps_trace_mark(const char *msg) { PSTrace("mark: %s", msg ?: "?"); }
+
+int ps_lara_ready(void) { return ds_is_ready() ? 1 : 0; }
+void ps_lara_shutdown(void) { ds_fini(); }
