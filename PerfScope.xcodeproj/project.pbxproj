@@ -7,6 +7,31 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C10000000000000000000001 /* rcov_frame_00.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000001 /* rcov_frame_00.png */; };
+		C10000000000000000000002 /* rcov_frame_01.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000002 /* rcov_frame_01.png */; };
+		C10000000000000000000003 /* rcov_frame_02.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000003 /* rcov_frame_02.png */; };
+		C10000000000000000000004 /* rcov_frame_03.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000004 /* rcov_frame_03.png */; };
+		C10000000000000000000005 /* rcov_frame_04.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000005 /* rcov_frame_04.png */; };
+		C10000000000000000000006 /* rcov_frame_05.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000006 /* rcov_frame_05.png */; };
+		C10000000000000000000007 /* rcov_frame_06.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000007 /* rcov_frame_06.png */; };
+		C10000000000000000000008 /* rcov_frame_07.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000008 /* rcov_frame_07.png */; };
+		C10000000000000000000009 /* rcov_frame_08.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000009 /* rcov_frame_08.png */; };
+		C1000000000000000000000A /* rcov_frame_09.png in Resources */ = {isa = PBXBuildFile; fileRef = C2000000000000000000000A /* rcov_frame_09.png */; };
+		C1000000000000000000000B /* rcov_frame_10.png in Resources */ = {isa = PBXBuildFile; fileRef = C2000000000000000000000B /* rcov_frame_10.png */; };
+		C1000000000000000000000C /* rcov_frame_11.png in Resources */ = {isa = PBXBuildFile; fileRef = C2000000000000000000000C /* rcov_frame_11.png */; };
+		C1000000000000000000000D /* rcov_frame_12.png in Resources */ = {isa = PBXBuildFile; fileRef = C2000000000000000000000D /* rcov_frame_12.png */; };
+		C1000000000000000000000E /* rcov_frame_13.png in Resources */ = {isa = PBXBuildFile; fileRef = C2000000000000000000000E /* rcov_frame_13.png */; };
+		C1000000000000000000000F /* rcov_frame_14.png in Resources */ = {isa = PBXBuildFile; fileRef = C2000000000000000000000F /* rcov_frame_14.png */; };
+		C10000000000000000000010 /* rcov_frame_15.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000010 /* rcov_frame_15.png */; };
+		C10000000000000000000011 /* rcov_frame_16.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000011 /* rcov_frame_16.png */; };
+		C10000000000000000000012 /* rcov_frame_17.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000012 /* rcov_frame_17.png */; };
+		C10000000000000000000013 /* rcov_frame_18.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000013 /* rcov_frame_18.png */; };
+		C10000000000000000000014 /* rcov_frame_19.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000014 /* rcov_frame_19.png */; };
+		C10000000000000000000015 /* rcov_frame_20.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000015 /* rcov_frame_20.png */; };
+		C10000000000000000000016 /* rcov_frame_21.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000016 /* rcov_frame_21.png */; };
+		C10000000000000000000017 /* rcov_frame_22.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000017 /* rcov_frame_22.png */; };
+		C10000000000000000000018 /* rcov_frame_23.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000018 /* rcov_frame_23.png */; };
+		C10000000000000000000019 /* rcov_frame_24.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000019 /* rcov_frame_24.png */; };
 		A10000000000000000000001 /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* main.m */; };
 		A10000000000000000000002 /* krw.m in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* krw.m */; };
 		A10000000000000000000003 /* transport.m in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* transport.m */; };
@@ -69,6 +94,31 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		C20000000000000000000001 /* rcov_frame_00.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_00.png; sourceTree = "<group>"; };
+		C20000000000000000000002 /* rcov_frame_01.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_01.png; sourceTree = "<group>"; };
+		C20000000000000000000003 /* rcov_frame_02.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_02.png; sourceTree = "<group>"; };
+		C20000000000000000000004 /* rcov_frame_03.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_03.png; sourceTree = "<group>"; };
+		C20000000000000000000005 /* rcov_frame_04.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_04.png; sourceTree = "<group>"; };
+		C20000000000000000000006 /* rcov_frame_05.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_05.png; sourceTree = "<group>"; };
+		C20000000000000000000007 /* rcov_frame_06.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_06.png; sourceTree = "<group>"; };
+		C20000000000000000000008 /* rcov_frame_07.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_07.png; sourceTree = "<group>"; };
+		C20000000000000000000009 /* rcov_frame_08.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_08.png; sourceTree = "<group>"; };
+		C2000000000000000000000A /* rcov_frame_09.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_09.png; sourceTree = "<group>"; };
+		C2000000000000000000000B /* rcov_frame_10.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_10.png; sourceTree = "<group>"; };
+		C2000000000000000000000C /* rcov_frame_11.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_11.png; sourceTree = "<group>"; };
+		C2000000000000000000000D /* rcov_frame_12.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_12.png; sourceTree = "<group>"; };
+		C2000000000000000000000E /* rcov_frame_13.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_13.png; sourceTree = "<group>"; };
+		C2000000000000000000000F /* rcov_frame_14.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_14.png; sourceTree = "<group>"; };
+		C20000000000000000000010 /* rcov_frame_15.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_15.png; sourceTree = "<group>"; };
+		C20000000000000000000011 /* rcov_frame_16.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_16.png; sourceTree = "<group>"; };
+		C20000000000000000000012 /* rcov_frame_17.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_17.png; sourceTree = "<group>"; };
+		C20000000000000000000013 /* rcov_frame_18.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_18.png; sourceTree = "<group>"; };
+		C20000000000000000000014 /* rcov_frame_19.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_19.png; sourceTree = "<group>"; };
+		C20000000000000000000015 /* rcov_frame_20.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_20.png; sourceTree = "<group>"; };
+		C20000000000000000000016 /* rcov_frame_21.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_21.png; sourceTree = "<group>"; };
+		C20000000000000000000017 /* rcov_frame_22.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_22.png; sourceTree = "<group>"; };
+		C20000000000000000000018 /* rcov_frame_23.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_23.png; sourceTree = "<group>"; };
+		C20000000000000000000019 /* rcov_frame_24.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_24.png; sourceTree = "<group>"; };
 		A20000000000000000000001 /* main.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = main.m; sourceTree = "<group>"; };
 		A20000000000000000000002 /* krw.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = krw.m; sourceTree = "<group>"; };
 		A20000000000000000000003 /* transport.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = transport.m; sourceTree = "<group>"; };
@@ -224,6 +274,32 @@
 		A40000000000000000000006 /* resources */ = {
 			isa = PBXGroup;
 			children = (
+				C20000000000000000000001 /* rcov_frame_00.png */,
+				C20000000000000000000002 /* rcov_frame_01.png */,
+				C20000000000000000000003 /* rcov_frame_02.png */,
+				C20000000000000000000004 /* rcov_frame_03.png */,
+				C20000000000000000000005 /* rcov_frame_04.png */,
+				C20000000000000000000006 /* rcov_frame_05.png */,
+				C20000000000000000000007 /* rcov_frame_06.png */,
+				C20000000000000000000008 /* rcov_frame_07.png */,
+				C20000000000000000000009 /* rcov_frame_08.png */,
+				C2000000000000000000000A /* rcov_frame_09.png */,
+				C2000000000000000000000B /* rcov_frame_10.png */,
+				C2000000000000000000000C /* rcov_frame_11.png */,
+				C2000000000000000000000D /* rcov_frame_12.png */,
+				C2000000000000000000000E /* rcov_frame_13.png */,
+				C2000000000000000000000F /* rcov_frame_14.png */,
+				C20000000000000000000010 /* rcov_frame_15.png */,
+				C20000000000000000000011 /* rcov_frame_16.png */,
+				C20000000000000000000012 /* rcov_frame_17.png */,
+				C20000000000000000000013 /* rcov_frame_18.png */,
+				C20000000000000000000014 /* rcov_frame_19.png */,
+				C20000000000000000000015 /* rcov_frame_20.png */,
+				C20000000000000000000016 /* rcov_frame_21.png */,
+				C20000000000000000000017 /* rcov_frame_22.png */,
+				C20000000000000000000018 /* rcov_frame_23.png */,
+				C20000000000000000000019 /* rcov_frame_24.png */,
+
 				A20000000000000000000009 /* read_template.hwx */,
 				A2000000000000000000000A /* write_max_template.hwx */,
 				A2000000000000000000000F /* write_exact6_template.hwx */,
@@ -368,6 +444,32 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C10000000000000000000001 /* rcov_frame_00.png in Resources */,
+				C10000000000000000000002 /* rcov_frame_01.png in Resources */,
+				C10000000000000000000003 /* rcov_frame_02.png in Resources */,
+				C10000000000000000000004 /* rcov_frame_03.png in Resources */,
+				C10000000000000000000005 /* rcov_frame_04.png in Resources */,
+				C10000000000000000000006 /* rcov_frame_05.png in Resources */,
+				C10000000000000000000007 /* rcov_frame_06.png in Resources */,
+				C10000000000000000000008 /* rcov_frame_07.png in Resources */,
+				C10000000000000000000009 /* rcov_frame_08.png in Resources */,
+				C1000000000000000000000A /* rcov_frame_09.png in Resources */,
+				C1000000000000000000000B /* rcov_frame_10.png in Resources */,
+				C1000000000000000000000C /* rcov_frame_11.png in Resources */,
+				C1000000000000000000000D /* rcov_frame_12.png in Resources */,
+				C1000000000000000000000E /* rcov_frame_13.png in Resources */,
+				C1000000000000000000000F /* rcov_frame_14.png in Resources */,
+				C10000000000000000000010 /* rcov_frame_15.png in Resources */,
+				C10000000000000000000011 /* rcov_frame_16.png in Resources */,
+				C10000000000000000000012 /* rcov_frame_17.png in Resources */,
+				C10000000000000000000013 /* rcov_frame_18.png in Resources */,
+				C10000000000000000000014 /* rcov_frame_19.png in Resources */,
+				C10000000000000000000015 /* rcov_frame_20.png in Resources */,
+				C10000000000000000000016 /* rcov_frame_21.png in Resources */,
+				C10000000000000000000017 /* rcov_frame_22.png in Resources */,
+				C10000000000000000000018 /* rcov_frame_23.png in Resources */,
+				C10000000000000000000019 /* rcov_frame_24.png in Resources */,
+
 				A10000000000000000000005 /* read_template.hwx in Resources */,
 				A10000000000000000000006 /* write_max_template.hwx in Resources */,
 				A1000000000000000000000A /* write_exact6_template.hwx in Resources */,

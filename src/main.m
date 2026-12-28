@@ -1895,6 +1895,43 @@ static NSString *TryRespring(void)
         if (cr != 0) return [NSString stringWithFormat:@"RemoteCall init failed: %s", err];
         return [NSString stringWithFormat:@"RemoteCall init OK on %@ (rc_ready=%d)", proc, ps_lara_rc_ready()];
     }
+    if ([path isEqualToString:@"/rcui"]) {
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        if (!ps_lara_rc_ready()) {
+            char e0[256] = {0};
+            if (ps_lara_rc_init("SpringBoard", e0, sizeof e0) != 0)
+                return [NSString stringWithFormat:@"rc init failed: %s", e0];
+        }
+        NSString *op = q[@"op"] ?: @"show";
+        if ([op isEqualToString:@"hide"]) {
+            int r = ps_lara_rcui_hide();
+            return [NSString stringWithFormat:@"rcui hide rc=%d", r];
+        }
+        if ([op isEqualToString:@"remove"]) {
+            int r = ps_lara_rcui_remove();
+            return [NSString stringWithFormat:@"rcui remove rc=%d", r];
+        }
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSString *dir = @"/private/var/tmp/rcov";
+        [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+        NSMutableArray *paths = [NSMutableArray array];
+        for (int i = 0; i < 25; i++) {
+            NSString *src = [[NSBundle mainBundle] pathForResource:[NSString stringWithFormat:@"rcov_frame_%02d", i] ofType:@"png"];
+            if (!src) continue;
+            NSString *dst = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"frame_%02d.png", i]];
+            [fm removeItemAtPath:dst error:NULL];
+            if ([fm copyItemAtPath:src toPath:dst error:NULL]) [paths addObject:dst];
+        }
+        if (paths.count == 0) return @"rcui: no frame resources found in bundle";
+        double x = q[@"x"] ? q[@"x"].doubleValue : 240.0;
+        double y = q[@"y"] ? q[@"y"].doubleValue : 540.0;
+        double w = q[@"w"] ? q[@"w"].doubleValue : 150.0;
+        double h = q[@"h"] ? q[@"h"].doubleValue : 212.0;
+        char err[256] = {0};
+        int r = ps_lara_rcui_show(paths, x, y, w, h, err, sizeof err);
+        return [NSString stringWithFormat:@"rcui show rc=%d frames=%lu (%.0f,%.0f %.0fx%.0f) %s",
+                r, (unsigned long)paths.count, x, y, w, h, err];
+    }
     if ([path isEqualToString:@"/rccall"]) {
         if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
         if (!ps_lara_rc_ready()) {

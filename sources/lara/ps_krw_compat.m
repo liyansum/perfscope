@@ -215,6 +215,197 @@ int ps_lara_rc_system(const char *cmd, uint64_t *retOut,
 }
 
 
+// ---- RemoteCall UI helpers: floating overlay inside SpringBoard -------------
+// All arguments are integers/pointers (our RC only sets x0..x7); floats are
+// avoided by using KVC + NSValue/NSNumber for frames, durations, etc.
+
+static uint64_t gPSUIScratch = 0;
+static uint64_t gPSUIScratchUsed = 0;
+static uint64_t gPSUIWindow = 0;
+static uint64_t gPSUIImgView = 0;
+
+static uint64_t PSRC(RemoteCall *rc, const char *fn, uint64_t *a, NSUInteger n) {
+    void *fp = dlsym(RTLD_DEFAULT, fn);
+    if (!fp) return 0;
+    return (uint64_t)[rc doRemoteCallStableWithTimeout:1500 functionName:(char *)fn
+                                         functionPointer:fp args:a argCount:n];
+}
+
+static BOOL PSUIScratch(RemoteCall *rc) {
+    if (gPSUIScratch) return YES;
+    uint64_t ma[6] = {(uint64_t)-1, 0x400000, 3, 0x1002, (uint64_t)-1, 0}; // mmap NULL PROT_RW MAP_PRIVATE|ANON noreserve? (0x1002 = PRIVATE|ANON)
+    uint64_t m = PSRC(rc, "mmap", ma, 6);
+    if (!m || m == (uint64_t)-1) return NO;
+    gPSUIScratch = m; gPSUIScratchUsed = 0;
+    return YES;
+}
+
+static uint64_t PSUIStr(RemoteCall *rc, NSString *s) {
+    if (!PSUIScratch(rc)) return 0;
+    NSData *d = [s dataUsingEncoding:NSUTF8StringEncoding];
+    NSUInteger len = d.length + 1;
+    if (gPSUIScratchUsed + len + 16 > 0x400000) return 0;
+    uint64_t a = gPSUIScratch + gPSUIScratchUsed;
+    if (d.length) [rc remote_write:a from:d.bytes size:d.length];
+    uint8_t z = 0;
+    [rc remote_write:a + d.length from:&z size:1];
+    gPSUIScratchUsed += (((uint64_t)len + 7) & ~7ULL);
+    return a;
+}
+
+static uint64_t PSCls(RemoteCall *rc, const char *name) {
+    NSString *n = [NSString stringWithUTF8String:name];
+    uint64_t sp = PSUIStr(rc, n);
+    if (!sp) return 0;
+    uint64_t a[1] = {sp};
+    return PSRC(rc, "objc_getClass", a, 1);
+}
+
+static uint64_t PSSel(RemoteCall *rc, const char *name) {
+    uint64_t sp = PSUIStr(rc, [NSString stringWithUTF8String:name]);
+    if (!sp) return 0;
+    uint64_t a[1] = {sp};
+    return PSRC(rc, "sel_registerName", a, 1);
+}
+
+// objc_msgSend(obj, sel, a1, a2, a3) — up to 3 extra args beyond sel.
+static uint64_t PSMsg(RemoteCall *rc, uint64_t obj, const char *sel, uint64_t a1, uint64_t a2, uint64_t a3) {
+    uint64_t s = PSSel(rc, sel);
+    if (!s || !obj) return 0;
+    uint64_t a[5] = {obj, s, a1, a2, a3};
+    return PSRC(rc, "objc_msgSend", a, 5);
+}
+
+static uint64_t PSNum(RemoteCall *rc, long long v) {
+    uint64_t c = PSCls(rc, "NSNumber");
+    uint64_t s = PSSel(rc, "numberWithLongLong:");
+    if (!c || !s) return 0;
+    uint64_t a[3] = {c, s, (uint64_t)v};
+    return PSRC(rc, "objc_msgSend", a, 3);
+}
+
+// set KVC key to a struct value (CGRect/CGPoint/CGSize -> "NSValue valueWithBytes:objCType:")
+static BOOL PSSetStructKVC(RemoteCall *rc, uint64_t obj, const char *key, const void *bytes, size_t size, const char *type) {
+    if (!PSUIScratch(rc)) return NO;
+    uint64_t baddr = gPSUIScratch + gPSUIScratchUsed;
+    gPSUIScratchUsed += (((uint64_t)size + 0xF) & ~0xFULL);
+    if (gPSUIScratchUsed + 0x100 > 0x400000) return NO;
+    [rc remote_write:baddr from:bytes size:size];
+    uint64_t tstr = PSUIStr(rc, [NSString stringWithUTF8String:type]);
+    uint64_t nsv = PSCls(rc, "NSValue");
+    uint64_t sel1 = PSSel(rc, "valueWithBytes:objCType:");
+    if (!nsv || !sel1) return NO;
+    uint64_t a1[4] = {nsv, sel1, baddr, tstr};
+    uint64_t val = PSRC(rc, "objc_msgSend", a1, 4);
+    if (!val) return NO;
+    uint64_t k = PSUIStr(rc, [NSString stringWithUTF8String:key]);
+    return PSMsg(rc, obj, "setValue:forKey:", val, k, 0) != 0;
+}
+
+int ps_lara_rcui_show(NSArray<NSString *> *paths, double x, double y, double w, double h,
+                      char *err, unsigned long cap) {
+    if (err && cap) err[0] = 0;
+    if (!gPSRemoteCall) { snprintf(err, cap, "rc not initialized"); return -1; }
+    RemoteCall *rc = gPSRemoteCall;
+    if (!PSUIScratch(rc)) { snprintf(err, cap, "remote scratch mmap failed"); return -2; }
+    if (gPSUIWindow) { /* already shown: hide the old one first */
+        PSMsg(rc, gPSUIWindow, "setHidden:", 1, 0, 0);
+    }
+    uint64_t clsWin = PSCls(rc, "UIWindow");
+    if (!clsWin) { snprintf(err, cap, "objc_getClass(UIWindow) failed"); return -3; }
+    uint64_t win = PSMsg(rc, clsWin, "alloc", 0, 0, 0);
+    if (!win) { snprintf(err, cap, "UIWindow alloc failed"); return -4; }
+    win = PSMsg(rc, win, "init", 0, 0, 0);
+    if (!win) { snprintf(err, cap, "UIWindow init failed"); return -5; }
+    // frame = {{x,y},{w,h}}
+    double fr[4] = {x, y, w, h};
+    if (!PSSetStructKVC(rc, win, "frame", fr, sizeof fr, "CGRect")) {
+        snprintf(err, cap, "window frame KVC failed"); return -6;
+    }
+    // windowLevel: high via KVC (NSNumber) so it floats above the UI
+    uint64_t nl = PSNum(rc, 1000);
+    uint64_t kw = PSUIStr(rc, @"windowLevel");
+    PSMsg(rc, win, "setValue:forKey:", nl, kw, 0);
+    // userInteractionEnabled = NO
+    uint64_t n0 = PSNum(rc, 0);
+    PSMsg(rc, win, "setValue:forKey:", n0, PSUIStr(rc, @"userInteractionEnabled"), 0);
+    PSMsg(rc, win, "setValue:forKey:", n0, PSUIStr(rc, @"hidden"), 0);   // hidden until ready
+
+    // UIImageView
+    uint64_t clsIV = PSCls(rc, "UIImageView");
+    uint64_t iv = PSMsg(rc, clsIV, "alloc", 0, 0, 0);
+    iv = PSMsg(rc, iv, "init", 0, 0, 0);
+    if (!iv) { snprintf(err, cap, "UIImageView init failed"); return -7; }
+    double fr2[4] = {0, 0, w, h};
+    PSSetStructKVC(rc, iv, "frame", fr2, sizeof fr2, "CGRect");
+
+    // animationImages: array of UIImage
+    uint64_t clsImg = PSCls(rc, "UIImage");
+    uint64_t selImg = PSSel(rc, "imageWithContentsOfFile:");
+    uint64_t n = paths.count;
+    if (n > 64) n = 64;
+    if (n > 0) {
+        uint64_t *imgs = calloc(n, sizeof(uint64_t));
+        int got = 0;
+        for (NSUInteger i = 0; i < n; i++) {
+            uint64_t p = PSUIStr(rc, paths[i]);
+            if (!p) continue;
+            uint64_t a[3] = {clsImg, selImg, p};
+            uint64_t img = PSRC(rc, "objc_msgSend", a, 3);
+            if (img) imgs[got++] = img;
+        }
+        if (got > 0) {
+            uint64_t arrAddr = gPSUIScratch + gPSUIScratchUsed;
+            gPSUIScratchUsed += (((uint64_t)got * 8 + 0xF) & ~0xFULL);
+            [rc remote_write:arrAddr from:imgs size:got * 8];
+            uint64_t clsArr = PSCls(rc, "NSArray");
+            uint64_t selArr = PSSel(rc, "arrayWithObjects:count:");
+            uint64_t a[4] = {clsArr, selArr, arrAddr, (uint64_t)got};
+            uint64_t arr = PSRC(rc, "objc_msgSend", a, 4);
+            if (arr) PSMsg(rc, iv, "setValue:forKey:", arr, PSUIStr(rc, @"animationImages"), 0);
+        }
+        free(imgs);
+    }
+    // animationDuration = 0.83s -> KVC with NSNumber integer 1 ; repeatCount 0
+    uint64_t nd = PSNum(rc, 1);
+    PSMsg(rc, iv, "setValue:forKey:", nd, PSUIStr(rc, @"animationDuration"), 0);
+    uint64_t nr = PSNum(rc, 0);
+    PSMsg(rc, iv, "setValue:forKey:", nr, PSUIStr(rc, @"animationRepeatCount"), 0);
+
+    PSMsg(rc, iv, "startAnimating", 0, 0, 0);
+    PSMsg(rc, win, "addSubview:", iv, 0, 0);
+
+    PSMsg(rc, win, "makeKeyAndVisible", 0, 0, 0);
+    uint64_t n1 = PSNum(rc, 1);
+    PSMsg(rc, win, "setValue:forKey:", n1, PSUIStr(rc, @"hidden"), 0);
+
+    gPSUIWindow = win; gPSUIImgView = iv;
+    return 0;
+}
+
+int ps_lara_rcui_hide(void) {
+    if (!gPSRemoteCall || !gPSUIWindow) return -1;
+    uint64_t n1 = PSNum(gPSRemoteCall, 1);
+    PSMsg(gPSRemoteCall, gPSUIWindow, "setValue:forKey:", n1, PSUIStr(gPSRemoteCall, @"hidden"), 0);
+    return 0;
+}
+
+int ps_lara_rcui_remove(void) {
+    if (!gPSRemoteCall) return -1;
+    if (gPSUIImgView) {
+        PSMsg(gPSRemoteCall, gPSUIImgView, "stopAnimating", 0, 0, 0);
+        PSMsg(gPSRemoteCall, gPSUIImgView, "removeFromSuperview", 0, 0, 0);
+        gPSUIImgView = 0;
+    }
+    if (gPSUIWindow) {
+        PSMsg(gPSRemoteCall, gPSUIWindow, "removeFromSuperview", 0, 0, 0);
+        uint64_t n1 = PSNum(gPSRemoteCall, 1);
+        PSMsg(gPSRemoteCall, gPSUIWindow, "setValue:forKey:", n1, PSUIStr(gPSRemoteCall, @"hidden"), 0);
+        gPSUIWindow = 0;
+    }
+    return 0;
+}
+
 // ---- legacy krw.h API ------------------------------------------------------
 
 int krw_init(krw_log_block_t logger) {

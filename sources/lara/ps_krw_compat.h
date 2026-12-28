@@ -39,6 +39,12 @@ void ps_lara_shutdown(void);
 NSString *ps_lara_trace(void);
 void ps_trace_mark(const char *msg);
 
+
+// RemoteCall overlay in SpringBoard (floating animated image window).
+int ps_lara_rcui_show(NSArray *paths, double x, double y, double w, double h, char *err, unsigned long cap);
+int ps_lara_rcui_hide(void);
+int ps_lara_rcui_remove(void);
+
 #ifdef __cplusplus
 }
 #endif
