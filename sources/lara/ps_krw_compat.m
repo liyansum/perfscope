@@ -311,12 +311,25 @@ int ps_lara_rcui_show(NSArray<NSString *> *paths, double x, double y, double w, 
     if (gPSUIWindow) { /* already shown: hide the old one first */
         PSMsg(rc, gPSUIWindow, "setHidden:", 1, 0, 0);
     }
+    // iOS 13+: a UIWindow only works when created with a UIWindowScene.
+    uint64_t clsApp = PSCls(rc, "UIApplication");
+    uint64_t app = clsApp ? PSMsg(rc, clsApp, "sharedApplication", 0, 0, 0) : 0;
+    uint64_t keyWin = app ? PSMsg(rc, app, "keyWindow", 0, 0, 0) : 0;
+    if (!keyWin && app) {
+        uint64_t wins = PSMsg(rc, app, "windows", 0, 0, 0);
+        uint64_t cnt = wins ? PSMsg(rc, wins, "count", 0, 0, 0) : 0;
+        if (cnt > 0) keyWin = PSMsg(rc, wins, "objectAtIndex:", 0, 0, 0);
+    }
+    uint64_t scene = keyWin ? PSMsg(rc, keyWin, "windowScene", 0, 0, 0) : 0;
+    if (!scene) { snprintf(err, cap, "no windowScene app=0x%llx keyWin=0x%llx", app, keyWin); return -5; }
     uint64_t clsWin = PSCls(rc, "UIWindow");
     if (!clsWin) { snprintf(err, cap, "objc_getClass(UIWindow) failed"); return -3; }
-    uint64_t win = PSMsg(rc, clsWin, "alloc", 0, 0, 0);
-    if (!win) { snprintf(err, cap, "UIWindow alloc failed"); return -4; }
-    win = PSMsg(rc, win, "init", 0, 0, 0);
-    if (!win) { snprintf(err, cap, "UIWindow init failed"); return -5; }
+    uint64_t winAlloc = PSMsg(rc, clsWin, "alloc", 0, 0, 0);
+    if (!winAlloc) { snprintf(err, cap, "UIWindow alloc failed"); return -4; }
+    uint64_t selInit = PSSel(rc, "initWithWindowScene:");
+    uint64_t aInit[3] = {winAlloc, selInit, scene};
+    uint64_t win = PSRC(rc, "objc_msgSend", aInit, 3);
+    if (!win) { snprintf(err, cap, "UIWindow initWithWindowScene failed"); return -5; }
     // frame = {{x,y},{w,h}}
     double fr[4] = {x, y, w, h};
     if (!PSSetStructKVC(rc, win, "frame", fr, sizeof fr, "CGRect")) {
