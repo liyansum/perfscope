@@ -9,6 +9,8 @@
 #include <stdarg.h>
 #include <time.h>
 #include <dispatch/dispatch.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include "krw.h"
 #include "libkrw.h"
@@ -133,10 +135,28 @@ int ps_lara_rc_init(const char *processName, char *errorOut, unsigned long error
     if (!processName || !processName[0]) processName = "SpringBoard";
     if (gPSRemoteCall) { return 0; }
     NSString *p = [NSString stringWithUTF8String:processName];
+    NSString *logPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"rc_capture.log"];
+
+    int fd = open(logPath.fileSystemRepresentation, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    int saved1 = dup(1), saved2 = dup(2);
+    if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); }
     RemoteCall *rc = [[RemoteCall alloc] initWithProcess:p useMigFilterBypass:NO];
+    fflush(stdout); fflush(stderr);
+    if (fd >= 0) {
+        if (saved1 >= 0) dup2(saved1, 1);
+        if (saved2 >= 0) dup2(saved2, 2);
+        if (saved1 >= 0) close(saved1);
+        if (saved2 >= 0) close(saved2);
+        close(fd);
+    }
+    NSString *log = [NSString stringWithContentsOfFile:logPath encoding:NSUTF8StringEncoding error:NULL] ?: @"";
+    PSTrace("rc capture (%lu): %s", (unsigned long)log.length, log.UTF8String);
     if (!rc) {
         NSString *e = [RemoteCall lastInitError] ?: @"RemoteCall init failed";
-        if (errorOut && errorCap) snprintf(errorOut, errorCap, "%s", e.UTF8String);
+        if (errorOut && errorCap) {
+            NSString *tail = log.length > 1200 ? [log substringFromIndex:log.length - 1200] : log;
+            snprintf(errorOut, errorCap, "%s || %s", e.UTF8String, tail.UTF8String);
+        }
         return -1;
     }
     gPSRemoteCall = rc;
