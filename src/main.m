@@ -1465,6 +1465,8 @@ static NSString *TryRespring(void)
         kern_return_t (*closeSvc)(uint32_t) = dlsym(iok, "IOServiceClose");
         void (*release)(uint32_t) = dlsym(iok, "IOObjectRelease");
         if (!matching || !getServices || !nextObj || !openSvc || !closeSvc || !release) return @"IOKit symbols missing";
+        kern_return_t (*callMethod)(uint32_t, uint32_t, const uint64_t *, uint32_t, const void *, size_t,
+                                    uint64_t *, uint32_t *, void *, size_t *) = dlsym(iok, "IOConnectCallMethod");
         NSMutableString *o = [NSMutableString stringWithString:@"iogpu probe\n"];
         const char *classes[] = {"IOGPU", "AGXAcceleratorG15P", "AGXAccelerator", "IOGPUDevice"};
         for (int ci = 0; ci < 4; ci++) {
@@ -1478,7 +1480,24 @@ static NSString *TryRespring(void)
                     uint32_t conn = 0;
                     kern_return_t orr = openSvc(svc, mach_task_self(), type, &conn);
                     [o appendFormat:@" | type%u:kr=%d%s", type, orr, orr == 0 ? " OK" : ""];
-                    if (orr == 0) closeSvc(conn);
+                    if (orr == 0) {
+                        if (callMethod && type == 1 && ci == 0) {
+                            // 只读 selector 2..5（IOGPUDeviceUserClient），输出缓冲按 A2/rowanwang67 的尺寸
+                            static const size_t outsz[6] = {0, 0, 536, 8, 32, 16};
+                            for (uint32_t sel = 2; sel <= 5; sel++) {
+                                uint8_t obuf[600]; memset(obuf, 0, sizeof obuf);
+                                size_t osz = outsz[sel];
+                                kern_return_t ck = callMethod(conn, sel, NULL, 0, NULL, 0, NULL, NULL, obuf, &osz);
+                                [o appendFormat:@" | sel%u:kr=%d", sel, ck];
+                                if (ck != 0) {
+                                    uint64_t so[8]; memset(so, 0, sizeof so); uint32_t soc = 8;
+                                    ck = callMethod(conn, sel, NULL, 0, NULL, 0, so, &soc, NULL, NULL);
+                                    [o appendFormat:@"(scalar:%d)", ck];
+                                }
+                            }
+                        }
+                        closeSvc(conn);
+                    }
                 }
                 [o appendString:@"\n"];
                 release(svc); n++;
