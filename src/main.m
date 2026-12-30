@@ -1459,23 +1459,23 @@ static NSString *TryRespring(void)
         void *iok = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
         if (!iok) return @"IOKit dlopen failed";
         CFMutableDictionaryRef (*matching)(const char *) = dlsym(iok, "IOServiceMatching");
-        kern_return_t (*getServices)(mach_port_t, CFDictionaryRef, io_iterator_t *) = dlsym(iok, "IOServiceGetMatchingServices");
-        uint32_t (*nextObj)(io_iterator_t) = dlsym(iok, "IOIteratorNext");
-        kern_return_t (*openSvc)(io_service_t, mach_port_t, uint32_t, io_connect_t *) = dlsym(iok, "IOServiceOpen");
-        kern_return_t (*closeSvc)(io_connect_t) = dlsym(iok, "IOServiceClose");
-        void (*release)(io_object_t) = dlsym(iok, "IOObjectRelease");
+        kern_return_t (*getServices)(mach_port_t, CFDictionaryRef, uint32_t *) = dlsym(iok, "IOServiceGetMatchingServices");
+        uint32_t (*nextObj)(uint32_t) = dlsym(iok, "IOIteratorNext");
+        kern_return_t (*openSvc)(uint32_t, mach_port_t, uint32_t, uint32_t *) = dlsym(iok, "IOServiceOpen");
+        kern_return_t (*closeSvc)(uint32_t) = dlsym(iok, "IOServiceClose");
+        void (*release)(uint32_t) = dlsym(iok, "IOObjectRelease");
         if (!matching || !getServices || !nextObj || !openSvc || !closeSvc || !release) return @"IOKit symbols missing";
         NSMutableString *o = [NSMutableString stringWithString:@"iogpu probe\n"];
         const char *classes[] = {"IOGPU", "AGXAcceleratorG15P", "AGXAccelerator", "IOGPUDevice"};
         for (int ci = 0; ci < 4; ci++) {
-            io_iterator_t it = 0;
+            uint32_t it = 0;
             kern_return_t kr = getServices(0, matching(classes[ci]), &it);
             if (kr != 0 || !it) { [o appendFormat:@"  %s: getServices kr=%d\n", classes[ci], kr]; continue; }
             uint32_t svc; int n = 0;
             while ((svc = nextObj(it)) != 0 && n < 6) {
                 [o appendFormat:@"  %s: svc=0x%x", classes[ci], svc];
                 for (uint32_t type = 0; type < 4; type++) {
-                    io_connect_t conn = 0;
+                    uint32_t conn = 0;
                     kern_return_t orr = openSvc(svc, mach_task_self(), type, &conn);
                     [o appendFormat:@" | type%u:kr=%d%s", type, orr, orr == 0 ? " OK" : ""];
                     if (orr == 0) closeSvc(conn);
