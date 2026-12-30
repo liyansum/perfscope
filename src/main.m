@@ -739,6 +739,26 @@ static int KRWReadRetry(uint64_t addr, void *out, size_t len)
     return krws_kreadbuf(addr, out, len);
 }
 
+// ---- /kfind 安全护栏（27.0.1 / 24A446 / t8120 kernelcache 段表） -------------
+// 外 Mach-O + fileset 段表的页(0x4000)合并区间（未落地址）：整段 kernelcache =
+// [0xfffffff007004000, 0xfffffff00af60000)。lara-f2 的实现是 socket-carrier
+// 直接把 msg->data 指到目标地址再 recv：读未映射地址 = 内核 copy fault -> panic。
+// 所以 /kfind 只允许扫这个区间内、单次 <= 1 MiB（返回 next 续扫）、每 2048 窗
+// 睡 0.5 ms 节流。2026-12-30 用 66 MiB / 4.15M 窗的全段 /kfind 触发过一次 panic。
+#define PS_KC_UNSLID_LO 0xfffffff007004000ULL
+#define PS_KC_UNSLID_HI 0xfffffff00af60000ULL
+#define PS_KFIND_MAX_LEN (1ULL << 20)
+
+static BOOL PSKnownKcRange(uint64_t addr, uint64_t len)
+{
+    uint64_t slide = krw_info().kernelSlide;
+    if (addr < slide) return NO;
+    uint64_t a = addr - slide;
+    if (a < PS_KC_UNSLID_LO) return NO;
+    if (len == 0 || len > (PS_KC_UNSLID_HI - PS_KC_UNSLID_LO)) return NO;
+    return a <= (PS_KC_UNSLID_HI - len);
+}
+
 static int KRWWriteRetry(uint64_t addr, const void *in, size_t len)
 {
     // Verified tier: lara-f2's ds_kwrite64_checked contract (readback plus
@@ -1374,6 +1394,14 @@ static NSString *TryRespring(void)
 - (NSString *)route:(NSString *)path args:(NSDictionary<NSString *, NSString *> *)q
 {
     if ([path isEqualToString:@"/ping"]) return @"pong";
+    if ([path isEqualToString:@"/safemap"]) {
+        uint64_t slide = self.krwReady ? krw_info().kernelSlide : 0;
+        return [NSString stringWithFormat:
+                @"kernelcache known-mapped (unslid): 0x%llx..0x%llx\nslid: 0x%llx..0x%llx\n/kfind: len<=%llu, pacing=1/2048 windows (0.5ms), returns next= cursor\n",
+                PS_KC_UNSLID_LO, PS_KC_UNSLID_HI,
+                PS_KC_UNSLID_LO + slide, PS_KC_UNSLID_HI + slide,
+                (unsigned long long)PS_KFIND_MAX_LEN];
+    }
     if ([path isEqualToString:@"/diag"]) return ps_lara_diag();
     if ([path isEqualToString:@"/trace"]) return ps_lara_trace();
     if ([path isEqualToString:@"/help"]) return
@@ -1661,6 +1689,13 @@ static NSString *TryRespring(void)
         if (maxhits == 0 || maxhits > 256) maxhits = 8;
         if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
         if ([q[@"slide"] isEqualToString:@"1"]) start += krw_info().kernelSlide;
+        if (!PSKnownKcRange(start, len))
+            return [NSString stringWithFormat:
+                    @"refused: 0x%llx+%lu 不在已知映射的 kernelcache 区间 [0x%llx..0x%llx]+slide（/safemap）",
+                    start, len, PS_KC_UNSLID_LO, PS_KC_UNSLID_HI];
+        if (len > PS_KFIND_MAX_LEN)
+            return [NSString stringWithFormat:@"refused: len=%lu > %llu；分块并沿返回的 next 续扫",
+                    len, (unsigned long long)PS_KFIND_MAX_LEN];
         NSMutableString *o = [NSMutableString stringWithFormat:@"kfind pat=%@ start=0x%llx len=%lu\n", phex, start, len];
         unsigned long hits = 0;
         // Forward-only 16-byte window scan: bulk-window retargets must be
@@ -1680,6 +1715,7 @@ static NSString *TryRespring(void)
                 break;
             }
             windows++;
+            if ((windows & 0x7FF) == 0) usleep(500);   // 节流：每 2048 窗 0.5 ms
             NSMutableData *join = [NSMutableData dataWithData:tail];
             uint64_t base = cur - tail.length;
             [join appendBytes:win length:16];
@@ -1702,7 +1738,7 @@ static NSString *TryRespring(void)
         }
         if (windows) [o appendFormat:@"windows=%lu ", windows];
         if (readErr) [o appendFormat:@"read_err=%@ ", readErr];
-        [o appendFormat:@"hits=%lu", hits];
+        [o appendFormat:@"hits=%lu next=0x%llx", hits, (cur < endAddr) ? cur : 0ULL];
         return o;
     }
     if ([path isEqualToString:@"/ps"]) {
@@ -1766,6 +1802,13 @@ static NSString *TryRespring(void)
         if (maxhits == 0 || maxhits > 256) maxhits = 8;
         if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
         if ([q[@"slide"] isEqualToString:@"1"]) start += krw_info().kernelSlide;
+        if (!PSKnownKcRange(start, len))
+            return [NSString stringWithFormat:
+                    @"refused: 0x%llx+%lu 不在已知映射的 kernelcache 区间 [0x%llx..0x%llx]+slide（/safemap）",
+                    start, len, PS_KC_UNSLID_LO, PS_KC_UNSLID_HI];
+        if (len > PS_KFIND_MAX_LEN)
+            return [NSString stringWithFormat:@"refused: len=%lu > %llu；分块并沿返回的 next 续扫",
+                    len, (unsigned long long)PS_KFIND_MAX_LEN];
         NSMutableString *o = [NSMutableString stringWithFormat:@"kfind pat=%@ start=0x%llx len=%lu\n", phex, start, len];
         unsigned long hits = 0;
         // Forward-only 16-byte window scan: bulk-window retargets must be
@@ -1785,6 +1828,7 @@ static NSString *TryRespring(void)
                 break;
             }
             windows++;
+            if ((windows & 0x7FF) == 0) usleep(500);   // 节流：每 2048 窗 0.5 ms
             NSMutableData *join = [NSMutableData dataWithData:tail];
             uint64_t base = cur - tail.length;
             [join appendBytes:win length:16];
@@ -1807,7 +1851,7 @@ static NSString *TryRespring(void)
         }
         if (windows) [o appendFormat:@"windows=%lu ", windows];
         if (readErr) [o appendFormat:@"read_err=%@ ", readErr];
-        [o appendFormat:@"hits=%lu", hits];
+        [o appendFormat:@"hits=%lu next=0x%llx", hits, (cur < endAddr) ? cur : 0ULL];
         return o;
     }
     if ([path isEqualToString:@"/ps"]) {
