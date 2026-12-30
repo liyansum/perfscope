@@ -33,8 +33,30 @@
 #include <pthread.h>
 #include <pthread/qos.h>
 #include <arpa/inet.h>
+#include <stdio.h>
+#include <fcntl.h>
 
 extern int64_t sandbox_extension_consume(const char *token);
+
+// lara bridge: AppleSmartIO 对象/DART 走查（krw_bridge.m），输出走 stdout
+extern void ds_smartio_probe(void);
+
+// /smartio: 调 ds_smartio_probe() 并把它的 stdout 抓回来（临时文件 + dup2）
+static NSString *PSCaptureSmartIOProbe(void)
+{
+    NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:@"smartio_probe.txt"];
+    fflush(stdout);
+    int saved = dup(STDOUT_FILENO);
+    int fd = open(tmp.UTF8String, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) { if (saved >= 0) close(saved); return @"smartio: open tmp failed"; }
+    dup2(fd, STDOUT_FILENO);
+    close(fd);
+    ds_smartio_probe();
+    fflush(stdout);
+    if (saved >= 0) { dup2(saved, STDOUT_FILENO); close(saved); }
+    NSString *out = [NSString stringWithContentsOfFile:tmp encoding:NSUTF8StringEncoding error:NULL];
+    return out.length ? out : @"smartio: (no output)";
+}
 
 static NSString *SysVal(const char *name)
 {
@@ -1407,6 +1429,10 @@ static NSString *TryRespring(void)
                 PS_KC_UNSLID_LO, PS_KC_UNSLID_HI,
                 PS_KC_UNSLID_LO + slide, PS_KC_UNSLID_HI + slide,
                 (unsigned long long)PS_KFIND_MAX_LEN];
+    }
+    if ([path isEqualToString:@"/smartio"]) {
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        return PSCaptureSmartIOProbe();
     }
     if ([path isEqualToString:@"/diag"]) return ps_lara_diag();
     if ([path isEqualToString:@"/trace"]) return ps_lara_trace();
