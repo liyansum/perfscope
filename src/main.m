@@ -1495,6 +1495,18 @@ static NSString *TryRespring(void)
                                     [o appendFormat:@"(scalar:%d)", ck];
                                 }
                             }
+                            // sel6 s_new_command_queue（0x408 零初始化 structIn → 16B structOut 取 queue id）→ sel7 删除
+                            uint8_t sin[0x408]; memset(sin, 0, sizeof sin);
+                            uint8_t sout[16]; memset(sout, 0, sizeof sout);
+                            size_t osz6 = 16;
+                            kern_return_t k6 = callMethod(conn, 6, NULL, 0, sin, sizeof sin, NULL, NULL, sout, &osz6);
+                            uint32_t qid = 0; memcpy(&qid, sout, 4);
+                            [o appendFormat:@" | sel6:kr=%d qid=%u osz=%zu", k6, qid, osz6];
+                            if (k6 == 0 && qid) {
+                                uint64_t in7[1] = { qid };
+                                kern_return_t k7 = callMethod(conn, 7, in7, 1, NULL, 0, NULL, NULL, NULL, NULL);
+                                [o appendFormat:@" | sel7:kr=%d", k7];
+                            }
                         }
                         closeSvc(conn);
                     }
