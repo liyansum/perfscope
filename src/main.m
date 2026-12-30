@@ -1650,6 +1650,39 @@ static int gIOConnCount = 0;
         return [NSString stringWithFormat:@"metal dev=%@ queue=%p buf=%p len=%zu",
                 nm, (__bridge void *)q2, (__bridge void *)buf, mlen];
     }
+    if ([path isEqualToString:@"/metal2"]) {
+        // 观测 Metal GPU VA：MTLBuffer.gpuAddress + 反复 alloc/release 是否复用
+        void *mf = dlopen("/System/Library/Frameworks/Metal.framework/Metal", RTLD_NOW);
+        if (!mf) return @"Metal dlopen failed";
+        id (*createDev)(void) = (id (*)(void))dlsym(mf, "MTLCreateSystemDefaultDevice");
+        if (!createDev) return @"no MTLCreateSystemDefaultDevice";
+        id dev = createDev();
+        if (!dev) return @"metal2: no device";
+        size_t mlen = q[@"len"].length ? (size_t)strtoul(q[@"len"].UTF8String, NULL, 0) : 0x4000;
+        if (!mlen || mlen > (16 << 20)) mlen = 0x4000;
+        int n = q[@"n"].length ? atoi(q[@"n"].UTF8String) : 4;
+        if (n < 1) n = 1;
+        if (n > 32) n = 32;
+        SEL selNew = NSSelectorFromString(@"newBufferWithLength:options:");
+        SEL selGpu = NSSelectorFromString(@"gpuAddress");
+        SEL selCont = NSSelectorFromString(@"contents");
+        SEL selResp = NSSelectorFromString(@"respondsToSelector:");
+        void *(*msgNew)(void *, SEL, size_t, unsigned long) = (void *(*)(void *, SEL, size_t, unsigned long))(void *)objc_msgSend;
+        BOOL (*msgResp)(void *, SEL, SEL) = (BOOL (*)(void *, SEL, SEL))(void *)objc_msgSend;
+        uint64_t (*msgGpu)(void *, SEL) = (uint64_t (*)(void *, SEL))(void *)objc_msgSend;
+        void *(*msgCont)(void *, SEL) = (void *(*)(void *, SEL))(void *)objc_msgSend;
+        NSMutableString *ro = [NSMutableString stringWithFormat:@"metal2 len=%zu n=%d", mlen, n];
+        for (int i = 0; i < n; i++) {
+            void *buf = msgNew((__bridge void *)dev, selNew, mlen, 0);
+            if (!buf) { [ro appendFormat:@" | [%d] nil", i]; continue; }
+            uint64_t ga = 0;
+            if (msgResp(buf, selResp, selGpu)) ga = msgGpu(buf, selGpu);
+            void *cp = msgResp(buf, selResp, selCont) ? msgCont(buf, selCont) : NULL;
+            [ro appendFormat:@" | [%d] gpu=0x%llx cpu=%p", i, (unsigned long long)ga, cp];
+            CFRelease((CFTypeRef)buf);
+        }
+        return ro;
+    }
     if ([path isEqualToString:@"/diag"]) return ps_lara_diag();
     if ([path isEqualToString:@"/trace"]) return ps_lara_trace();
     if ([path isEqualToString:@"/help"]) return
