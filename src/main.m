@@ -34,8 +34,50 @@
 #include <pthread.h>
 #include <pthread/qos.h>
 #include <arpa/inet.h>
+#include <stdio.h>
+#include <fcntl.h>
+#import <mach/mach.h>
 
 extern int64_t sandbox_extension_consume(const char *token);
+
+// lara bridge: AppleSmartIO 对象/DART 走查（krw_bridge.m），输出走 stdout
+extern void ds_smartio_probe(void);
+// libkrw PTOV 表（PA->VA），socket-carrier setup 时填
+extern uint64_t krw_ptov_pub(uint64_t pa);
+extern int krw_ptov_count_pub(void);
+extern int krw_ptov_dump_pub(uint64_t *pa, uint64_t *va, uint32_t *pages, int max);
+
+// /smartio: 调 ds_smartio_probe() 并把它的 stdout 抓回来（临时文件 + dup2）
+static NSString *PSCaptureSmartIOProbe(void)
+{
+    NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:@"smartio_probe.txt"];
+    fflush(stdout);
+    int saved = dup(STDOUT_FILENO);
+    int fd = open(tmp.UTF8String, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) { if (saved >= 0) close(saved); return @"smartio: open tmp failed"; }
+    dup2(fd, STDOUT_FILENO);
+    close(fd);
+    ds_smartio_probe();
+    fflush(stdout);
+    if (saved >= 0) { dup2(saved, STDOUT_FILENO); close(saved); }
+    NSString *out = [NSString stringWithContentsOfFile:tmp encoding:NSUTF8StringEncoding error:NULL];
+    return out.length ? out : @"smartio: (no output)";
+}
+
+// hex string -> bytes; returns count
+static int PSHexDecode(NSString *s, uint8_t *out, int maxlen)
+{
+    const char *h = s.UTF8String;
+    size_t hn = strlen(h);
+    int n = 0;
+    for (size_t i = 0; i + 1 < hn && n < maxlen; i += 2) {
+        char duo[3] = { h[i], h[i+1], 0 };
+        unsigned v = 0;
+        if (sscanf(duo, "%2x", &v) != 1) break;
+        out[n++] = (uint8_t)v;
+    }
+    return n;
+}
 
 static NSString *SysVal(const char *name)
 {
@@ -740,6 +782,32 @@ static int KRWReadRetry(uint64_t addr, void *out, size_t len)
     return krws_kreadbuf(addr, out, len);
 }
 
+// ---- /kfind 安全护栏（27.0.1 / 24A446 / t8120 kernelcache 段表） -------------
+// 外 Mach-O + fileset 段表的页(0x4000)合并区间（未落地址）：整段 kernelcache =
+// [0xfffffff007004000, 0xfffffff00af60000)。lara-f2 的实现是 socket-carrier
+// 直接把 msg->data 指到目标地址再 recv：读未映射地址 = 内核 copy fault -> panic。
+// 所以 /kfind 只允许扫这个区间内、单次 <= 1 MiB（返回 next 续扫）、每 2048 窗
+// 睡 0.5 ms 节流。2026-12-30 用 66 MiB / 4.15M 窗的全段 /kfind 触发过一次 panic。
+//
+// 2026-12-30 #2：1 MiB 分块验证 —— [0x7004000, 0xaa04000) 全段可读（58 块
+// windows=65536/hits=0）；扫到 0xaa04000（__TEXT_BOOT_EXEC 0x8000 起，紧跟
+// __PRELINK_INFO 0xaa0c000..0xac48000）→ panic。boot-only 段在运行期没映射。
+// → 白名单上界收到 0xaa04000。之后的 __DATA_SPTM / __DATA 等不在 /kfind 白名单
+//   里（要读用 /kread，地址只取静态分析给出的确定值）。
+#define PS_KC_UNSLID_LO 0xfffffff007004000ULL
+#define PS_KC_UNSLID_HI 0xfffffff00aa04000ULL
+#define PS_KFIND_MAX_LEN (1ULL << 20)
+
+static BOOL PSKnownKcRange(uint64_t addr, uint64_t len)
+{
+    uint64_t slide = krw_info().kernelSlide;
+    if (addr < slide) return NO;
+    uint64_t a = addr - slide;
+    if (a < PS_KC_UNSLID_LO) return NO;
+    if (len == 0 || len > (PS_KC_UNSLID_HI - PS_KC_UNSLID_LO)) return NO;
+    return a <= (PS_KC_UNSLID_HI - len);
+}
+
 static int KRWWriteRetry(uint64_t addr, const void *in, size_t len)
 {
     // Verified tier: lara-f2's ds_kwrite64_checked contract (readback plus
@@ -1071,6 +1139,17 @@ static NSString *TryRespring(void)
 @property(nonatomic) NSUInteger hb;
 @end
 
+// 持久 IOConnect 连接（/ioopen 开，/iocall?ci=N 用，/ioclose 关）
+static uint32_t gIOConns[8];
+static int gIOConnCount = 0;
+
+// /gpublit 实验用的常驻 Metal 对象（显存 buffer + 队列）
+static id gMetalDev = nil;
+static id gMetalQueue = nil;
+static id gMetalSrc = nil;
+static id gMetalDst = nil;
+static size_t gMetalLen = 0;
+
 @implementation PerfScopeViewController
 
 - (NSString *)header
@@ -1375,6 +1454,302 @@ static NSString *TryRespring(void)
 - (NSString *)route:(NSString *)path args:(NSDictionary<NSString *, NSString *> *)q
 {
     if ([path isEqualToString:@"/ping"]) return @"pong";
+    if ([path isEqualToString:@"/safemap"]) {
+        uint64_t slide = self.krwReady ? krw_info().kernelSlide : 0;
+        return [NSString stringWithFormat:
+                @"kernelcache known-mapped (unslid): 0x%llx..0x%llx\nslid: 0x%llx..0x%llx\n/kfind: len<=%llu, pacing=1/2048 windows (0.5ms), returns next= cursor\n",
+                PS_KC_UNSLID_LO, PS_KC_UNSLID_HI,
+                PS_KC_UNSLID_LO + slide, PS_KC_UNSLID_HI + slide,
+                (unsigned long long)PS_KFIND_MAX_LEN];
+    }
+    if ([path isEqualToString:@"/smartio"]) {
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        return PSCaptureSmartIOProbe();
+    }
+    if ([path isEqualToString:@"/ptov"]) {
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        NSString *vs = q[@"pa"];
+        if (vs.length) {
+            uint64_t pa = strtoull(vs.UTF8String, NULL, 0);
+            uint64_t va = krw_ptov_pub(pa);
+            return [NSString stringWithFormat:@"ptov pa=0x%llx -> va=0x%llx", pa, va];
+        }
+        uint64_t pas[16], vas[16]; uint32_t pgs[16];
+        int n = krw_ptov_dump_pub(pas, vas, pgs, 16);
+        NSMutableString *o = [NSMutableString stringWithFormat:@"ptov entries=%d (count=%d)\n", n, krw_ptov_count_pub()];
+        for (int i = 0; i < n; i++)
+            [o appendFormat:@"  [%d] pa=0x%llx va=0x%llx pages=0x%x span=0x%llx\n", i, pas[i], vas[i], pgs[i], (unsigned long long)pgs[i] << 14];
+        return o;
+    }
+    if ([path isEqualToString:@"/iogpu"]) {
+        // UAT 路径的用户态入口探针：IOGPU / AGX user client 能否 IOServiceOpen（只读、无副作用）
+        void *iok = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
+        if (!iok) return @"IOKit dlopen failed";
+        CFMutableDictionaryRef (*matching)(const char *) = dlsym(iok, "IOServiceMatching");
+        kern_return_t (*getServices)(mach_port_t, CFDictionaryRef, uint32_t *) = dlsym(iok, "IOServiceGetMatchingServices");
+        uint32_t (*nextObj)(uint32_t) = dlsym(iok, "IOIteratorNext");
+        kern_return_t (*openSvc)(uint32_t, mach_port_t, uint32_t, uint32_t *) = dlsym(iok, "IOServiceOpen");
+        kern_return_t (*closeSvc)(uint32_t) = dlsym(iok, "IOServiceClose");
+        void (*release)(uint32_t) = dlsym(iok, "IOObjectRelease");
+        if (!matching || !getServices || !nextObj || !openSvc || !closeSvc || !release) return @"IOKit symbols missing";
+        kern_return_t (*callMethod)(uint32_t, uint32_t, const uint64_t *, uint32_t, const void *, size_t,
+                                    uint64_t *, uint32_t *, void *, size_t *) = dlsym(iok, "IOConnectCallMethod");
+        NSMutableString *o = [NSMutableString stringWithString:@"iogpu probe\n"];
+        const char *classes[] = {"IOGPU", "AGXAcceleratorG15P", "AGXAccelerator", "IOGPUDevice"};
+        for (int ci = 0; ci < 4; ci++) {
+            uint32_t it = 0;
+            kern_return_t kr = getServices(0, matching(classes[ci]), &it);
+            if (kr != 0 || !it) { [o appendFormat:@"  %s: getServices kr=%d\n", classes[ci], kr]; continue; }
+            uint32_t svc; int n = 0;
+            while ((svc = nextObj(it)) != 0 && n < 6) {
+                [o appendFormat:@"  %s: svc=0x%x", classes[ci], svc];
+                for (uint32_t type = 0; type < 4; type++) {
+                    uint32_t conn = 0;
+                    kern_return_t orr = openSvc(svc, mach_task_self(), type, &conn);
+                    [o appendFormat:@" | type%u:kr=%d%s", type, orr, orr == 0 ? " OK" : ""];
+                    if (orr == 0) {
+                        if (callMethod && type == 1 && ci == 0) {
+                            // 只读 selector 2..5（IOGPUDeviceUserClient），输出缓冲按 A2/rowanwang67 的尺寸
+                            static const size_t outsz[6] = {0, 0, 536, 8, 32, 16};
+                            for (uint32_t sel = 2; sel <= 5; sel++) {
+                                uint8_t obuf[600]; memset(obuf, 0, sizeof obuf);
+                                size_t osz = outsz[sel];
+                                kern_return_t ck = callMethod(conn, sel, NULL, 0, NULL, 0, NULL, NULL, obuf, &osz);
+                                [o appendFormat:@" | sel%u:kr=%d", sel, ck];
+                                if (ck != 0) {
+                                    uint64_t so[8]; memset(so, 0, sizeof so); uint32_t soc = 8;
+                                    ck = callMethod(conn, sel, NULL, 0, NULL, 0, so, &soc, NULL, NULL);
+                                    [o appendFormat:@"(scalar:%d)", ck];
+                                }
+                            }
+                            // sel6 s_new_command_queue（0x410 零初始化 structIn → 16B structOut 取 queue id）→ sel7 删除
+                            // 2026-12-30 实测：0x408 被拒(0xE00002C2)，0x410 通过 → [obj+0x270]=0x410
+                            uint8_t sin[0x410]; memset(sin, 0, sizeof sin);
+                            uint8_t sout[16]; memset(sout, 0, sizeof sout);
+                            size_t osz6 = 16;
+                            kern_return_t k6 = callMethod(conn, 6, NULL, 0, sin, sizeof sin, NULL, NULL, sout, &osz6);
+                            uint32_t qid = 0; memcpy(&qid, sout, 4);
+                            [o appendFormat:@" | sel6:kr=%d qid=%u osz=%zu", k6, qid, osz6];
+                            if (k6 == 0 && qid) {
+                                uint64_t in7[1] = { qid };
+                                kern_return_t k7 = callMethod(conn, 7, in7, 1, NULL, 0, NULL, NULL, NULL, NULL);
+                                [o appendFormat:@" | sel7:kr=%d", k7];
+                            }
+                        }
+                        closeSvc(conn);
+                    }
+                }
+                [o appendString:@"\n"];
+                release(svc); n++;
+            }
+            release(it);
+        }
+        return o;
+    }
+    if ([path isEqualToString:@"/iocall"]) {
+        // 通用 IOConnectCallMethod（不重编就能试 selector）：klass, type, sel, scalars(hex,逗号), sin(hex), scout(n), sout(n)
+        void *iok = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
+        if (!iok) return @"IOKit dlopen failed";
+        CFMutableDictionaryRef (*matching)(const char *) = dlsym(iok, "IOServiceMatching");
+        kern_return_t (*getServices)(mach_port_t, CFDictionaryRef, uint32_t *) = dlsym(iok, "IOServiceGetMatchingServices");
+        uint32_t (*nextObj)(uint32_t) = dlsym(iok, "IOIteratorNext");
+        kern_return_t (*openSvc)(uint32_t, mach_port_t, uint32_t, uint32_t *) = dlsym(iok, "IOServiceOpen");
+        kern_return_t (*closeSvc)(uint32_t) = dlsym(iok, "IOServiceClose");
+        void (*release)(uint32_t) = dlsym(iok, "IOObjectRelease");
+        kern_return_t (*callMethod)(uint32_t, uint32_t, const uint64_t *, uint32_t, const void *, size_t,
+                                    uint64_t *, uint32_t *, void *, size_t *) = dlsym(iok, "IOConnectCallMethod");
+        if (!matching || !getServices || !nextObj || !openSvc || !closeSvc || !release || !callMethod) return @"IOKit symbols missing";
+        NSString *klass = q[@"klass"].length ? q[@"klass"] : @"IOGPU";
+        uint32_t type = (uint32_t)strtoul((q[@"type"] ?: @"1").UTF8String, NULL, 0);
+        uint32_t sel = (uint32_t)strtoul((q[@"sel"] ?: @"0").UTF8String, NULL, 0);
+        int ci = q[@"ci"].length ? atoi(q[@"ci"].UTF8String) : -1;
+        uint32_t conn = 0;
+        if (ci >= 0 && ci < 8 && gIOConns[ci]) {
+            conn = gIOConns[ci];
+        } else {
+            uint32_t it = 0;
+            kern_return_t kr = getServices(0, matching(klass.UTF8String), &it);
+            if (kr != 0 || !it) return [NSString stringWithFormat:@"getServices(%s) kr=%d", klass.UTF8String, kr];
+            uint32_t svc = nextObj(it); release(it);
+            if (!svc) return @"no service";
+            kern_return_t orr = openSvc(svc, mach_task_self(), type, &conn); release(svc);
+            if (orr != 0) return [NSString stringWithFormat:@"IOServiceOpen kr=%d", orr];
+        }
+        uint64_t scin[16]; uint32_t nsc = 0;
+        NSString *scs = q[@"scalars"] ?: @"";
+        if (scs.length) {
+            for (NSString *t in [scs componentsSeparatedByString:@","]) {
+                if (nsc >= 16) break;
+                scin[nsc++] = strtoull(t.UTF8String, NULL, 0);
+            }
+        }
+        uint8_t sinbuf[8192]; int sinlen = 0;
+        NSString *sinhex = q[@"sin"] ?: @"";
+        if (sinhex.length) sinlen = PSHexDecode(sinhex, sinbuf, (int)sizeof sinbuf);
+        uint32_t scout = (uint32_t)strtoul((q[@"scout"] ?: @"0").UTF8String, NULL, 0);
+        uint64_t scoutv[16]; memset(scoutv, 0, sizeof scoutv);
+        if (scout > 16) scout = 16;
+        uint32_t scoutcnt = scout;
+        size_t soutsz = (size_t)strtoul((q[@"sout"] ?: @"0").UTF8String, NULL, 0);
+        if (soutsz > (32u << 20)) soutsz = 32u << 20;   // 上限 32MB（sel8 要 ~17MB）
+        uint8_t *soutbuf = soutsz ? calloc(1, soutsz) : NULL;
+        if (soutsz && !soutbuf) return @"sout alloc failed";
+        kern_return_t ck = callMethod(conn, sel, nsc ? scin : NULL, nsc, sinlen ? sinbuf : NULL, (size_t)sinlen,
+                                      scout ? scoutv : NULL, scout ? &scoutcnt : NULL,
+                                      soutsz ? soutbuf : NULL, soutsz ? &soutsz : NULL);
+        NSMutableString *ro = [NSMutableString stringWithFormat:@"iocall %s type=%u sel=%u kr=%d", klass.UTF8String, type, sel, ck];
+        for (uint32_t i = 0; i < scoutcnt && i < 16; i++) [ro appendFormat:@" | sc%u=0x%llx", i, (unsigned long long)scoutv[i]];
+        if (soutsz) {
+            [ro appendFormat:@" | sout(%zu)=", soutsz];
+            for (size_t i = 0; i < soutsz && i < 64; i++) [ro appendFormat:@"%02x", soutbuf[i]];
+        }
+        if (soutbuf) free(soutbuf);
+        if (ci < 0) closeSvc(conn);
+        return ro;
+    }
+    if ([path isEqualToString:@"/ioopen"]) {
+        // 持久连接：/ioopen?klass=IOGPU&type=1 → ci=N；然后 /iocall?...&ci=N；/ioclose?ci=N
+        void *iok = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
+        if (!iok) return @"IOKit dlopen failed";
+        CFMutableDictionaryRef (*matching)(const char *) = dlsym(iok, "IOServiceMatching");
+        kern_return_t (*getServices)(mach_port_t, CFDictionaryRef, uint32_t *) = dlsym(iok, "IOServiceGetMatchingServices");
+        uint32_t (*nextObj)(uint32_t) = dlsym(iok, "IOIteratorNext");
+        kern_return_t (*openSvc)(uint32_t, mach_port_t, uint32_t, uint32_t *) = dlsym(iok, "IOServiceOpen");
+        void (*release)(uint32_t) = dlsym(iok, "IOObjectRelease");
+        if (!matching || !getServices || !nextObj || !openSvc || !release) return @"IOKit symbols missing";
+        if (gIOConnCount >= 8) return @"too many open conns";
+        NSString *klass = q[@"klass"].length ? q[@"klass"] : @"IOGPU";
+        uint32_t type = (uint32_t)strtoul((q[@"type"] ?: @"1").UTF8String, NULL, 0);
+        uint32_t it = 0;
+        kern_return_t kr = getServices(0, matching(klass.UTF8String), &it);
+        if (kr != 0 || !it) return [NSString stringWithFormat:@"getServices(%s) kr=%d", klass.UTF8String, kr];
+        uint32_t svc = nextObj(it); release(it);
+        if (!svc) return @"no service";
+        uint32_t conn = 0;
+        kern_return_t orr = openSvc(svc, mach_task_self(), type, &conn); release(svc);
+        if (orr != 0) return [NSString stringWithFormat:@"IOServiceOpen kr=%d", orr];
+        gIOConns[gIOConnCount] = conn;
+        return [NSString stringWithFormat:@"ioopen ci=%d conn=0x%x (%s type=%u)", gIOConnCount++, conn, klass.UTF8String, type];
+    }
+    if ([path isEqualToString:@"/ioclose"]) {
+        int ci = q[@"ci"].length ? atoi(q[@"ci"].UTF8String) : -1;
+        if (ci < 0 || ci >= 8 || !gIOConns[ci]) return @"bad ci";
+        void *iok = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
+        kern_return_t (*closeSvc)(uint32_t) = iok ? dlsym(iok, "IOServiceClose") : NULL;
+        kern_return_t kr = closeSvc ? closeSvc(gIOConns[ci]) : -1;
+        gIOConns[ci] = 0;
+        return [NSString stringWithFormat:@"ioclose ci=%d kr=%d", ci, kr];
+    }
+    if ([path isEqualToString:@"/metal"]) {
+        // 走官方 Metal 路径取 GPU device/queue/buffer（触发 IOGPU/AGX 正常映射路径）
+        void *mf = dlopen("/System/Library/Frameworks/Metal.framework/Metal", RTLD_NOW);
+        if (!mf) return @"Metal dlopen failed";
+        id (*createDev)(void) = (id (*)(void))dlsym(mf, "MTLCreateSystemDefaultDevice");
+        if (!createDev) return @"no MTLCreateSystemDefaultDevice";
+        id dev = createDev();
+        if (!dev) return @"metal: no device";
+        id (*m0)(id, SEL) = (id (*)(id, SEL))(void *)objc_msgSend;
+        id nm = m0(dev, NSSelectorFromString(@"name"));
+        id q2 = m0(dev, NSSelectorFromString(@"newCommandQueue"));
+        size_t mlen = q[@"len"].length ? (size_t)strtoul(q[@"len"].UTF8String, NULL, 0) : 0x4000;
+        if (!mlen || mlen > (16 << 20)) mlen = 0x4000;
+        id (*m2)(id, SEL, size_t, unsigned long) = (id (*)(id, SEL, size_t, unsigned long))(void *)objc_msgSend;
+        id buf = m2(dev, NSSelectorFromString(@"newBufferWithLength:options:"), mlen, 0);
+        return [NSString stringWithFormat:@"metal dev=%@ queue=%p buf=%p len=%zu",
+                nm, (__bridge void *)q2, (__bridge void *)buf, mlen];
+    }
+    if ([path isEqualToString:@"/metal2"]) {
+        // 观测 Metal GPU VA：MTLBuffer.gpuAddress + 反复 alloc/release 是否复用
+        void *mf = dlopen("/System/Library/Frameworks/Metal.framework/Metal", RTLD_NOW);
+        if (!mf) return @"Metal dlopen failed";
+        id (*createDev)(void) = (id (*)(void))dlsym(mf, "MTLCreateSystemDefaultDevice");
+        if (!createDev) return @"no MTLCreateSystemDefaultDevice";
+        id dev = createDev();
+        if (!dev) return @"metal2: no device";
+        size_t mlen = q[@"len"].length ? (size_t)strtoul(q[@"len"].UTF8String, NULL, 0) : 0x4000;
+        if (!mlen || mlen > (16 << 20)) mlen = 0x4000;
+        int n = q[@"n"].length ? atoi(q[@"n"].UTF8String) : 4;
+        if (n < 1) n = 1;
+        if (n > 32) n = 32;
+        SEL selNew = NSSelectorFromString(@"newBufferWithLength:options:");
+        SEL selGpu = NSSelectorFromString(@"gpuAddress");
+        SEL selCont = NSSelectorFromString(@"contents");
+        SEL selResp = NSSelectorFromString(@"respondsToSelector:");
+        void *(*msgNew)(void *, SEL, size_t, unsigned long) = (void *(*)(void *, SEL, size_t, unsigned long))(void *)objc_msgSend;
+        BOOL (*msgResp)(void *, SEL, SEL) = (BOOL (*)(void *, SEL, SEL))(void *)objc_msgSend;
+        uint64_t (*msgGpu)(void *, SEL) = (uint64_t (*)(void *, SEL))(void *)objc_msgSend;
+        void *(*msgCont)(void *, SEL) = (void *(*)(void *, SEL))(void *)objc_msgSend;
+        NSMutableString *ro = [NSMutableString stringWithFormat:@"metal2 len=%zu n=%d", mlen, n];
+        for (int i = 0; i < n; i++) {
+            void *buf = msgNew((__bridge void *)dev, selNew, mlen, 0);
+            if (!buf) { [ro appendFormat:@" | [%d] nil", i]; continue; }
+            uint64_t ga = 0;
+            if (msgResp(buf, selResp, selGpu)) ga = msgGpu(buf, selGpu);
+            void *cp = msgResp(buf, selResp, selCont) ? msgCont(buf, selCont) : NULL;
+            [ro appendFormat:@" | [%d] gpu=0x%llx cpu=%p", i, (unsigned long long)ga, cp];
+            CFRelease((CFTypeRef)buf);
+        }
+        return ro;
+    }
+    if ([path isEqualToString:@"/gpublit"]) {
+        // 常驻 src/dst 两个 MTLBuffer；可选填字节；用 GPU blit 引擎拷 src→dst 后读回 dst
+        void *mf = dlopen("/System/Library/Frameworks/Metal.framework/Metal", RTLD_NOW);
+        if (!mf) return @"Metal dlopen failed";
+        if (!gMetalDev) {
+            id (*createDev)(void) = (id (*)(void))dlsym(mf, "MTLCreateSystemDefaultDevice");
+            if (!createDev) return @"no MTLCreateSystemDefaultDevice";
+            gMetalDev = createDev();
+            if (!gMetalDev) return @"gpublit: no device";
+            gMetalQueue = ((id (*)(id, SEL))(void *)objc_msgSend)(gMetalDev, NSSelectorFromString(@"newCommandQueue"));
+        }
+        size_t mlen = q[@"len"].length ? (size_t)strtoul(q[@"len"].UTF8String, NULL, 0) : 0x4000;
+        if (!mlen || mlen > (16 << 20)) mlen = 0x4000;
+        if (!gMetalSrc || gMetalLen != mlen) {
+            SEL selNew = NSSelectorFromString(@"newBufferWithLength:options:");
+            id (*msgNew)(id, SEL, size_t, unsigned long) = (id (*)(id, SEL, size_t, unsigned long))(void *)objc_msgSend;
+            gMetalSrc = msgNew(gMetalDev, selNew, mlen, 0);
+            gMetalDst = msgNew(gMetalDev, selNew, mlen, 0);
+            gMetalLen = mlen;
+            if (!gMetalSrc || !gMetalDst) { gMetalSrc = nil; gMetalDst = nil; gMetalLen = 0; return @"gpublit: buffer alloc failed"; }
+        }
+        uint64_t gpuSrc = ((uint64_t (*)(id, SEL))(void *)objc_msgSend)(gMetalSrc, NSSelectorFromString(@"gpuAddress"));
+        uint64_t gpuDst = ((uint64_t (*)(id, SEL))(void *)objc_msgSend)(gMetalDst, NSSelectorFromString(@"gpuAddress"));
+        void *cpuSrc = ((void *(*)(id, SEL))(void *)objc_msgSend)(gMetalSrc, NSSelectorFromString(@"contents"));
+        void *cpuDst = ((void *(*)(id, SEL))(void *)objc_msgSend)(gMetalDst, NSSelectorFromString(@"contents"));
+        if (q[@"fill"].length && cpuSrc) {
+            unsigned v = 0; sscanf(q[@"fill"].UTF8String, "%x", &v);
+            memset(cpuSrc, v & 0xff, mlen);
+        }
+        if (q[@"dfill"].length && cpuDst) {
+            unsigned d = 0; sscanf(q[@"dfill"].UTF8String, "%x", &d);
+            memset(cpuDst, d & 0xff, mlen);
+        }
+        id cb = ((id (*)(id, SEL))(void *)objc_msgSend)(gMetalQueue, NSSelectorFromString(@"commandBuffer"));
+        id bl = ((id (*)(id, SEL))(void *)objc_msgSend)(cb, NSSelectorFromString(@"blitCommandEncoder"));
+        ((void (*)(id, SEL, id, unsigned long, id, unsigned long, unsigned long))(void *)objc_msgSend)(
+            bl, NSSelectorFromString(@"copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:"),
+            gMetalSrc, 0, gMetalDst, 0, mlen);
+        ((void (*)(id, SEL))(void *)objc_msgSend)(bl, NSSelectorFromString(@"endEncoding"));
+        ((void (*)(id, SEL))(void *)objc_msgSend)(cb, NSSelectorFromString(@"commit"));
+        ((void (*)(id, SEL))(void *)objc_msgSend)(cb, NSSelectorFromString(@"waitUntilCompleted"));
+        long st = ((long (*)(id, SEL))(void *)objc_msgSend)(cb, NSSelectorFromString(@"status"));
+        NSMutableString *ro = [NSMutableString stringWithFormat:@"gpublit len=%zu src={gpu=0x%llx cpu=%p} dst={gpu=0x%llx cpu=%p} status=%ld",
+            mlen, (unsigned long long)gpuSrc, cpuSrc, (unsigned long long)gpuDst, cpuDst, st];
+        if (cpuSrc) { const uint8_t *p = (const uint8_t *)cpuSrc; [ro appendString:@" src="]; for (int i = 0; i < 16; i++) [ro appendFormat:@"%02x", p[i]]; }
+        if (cpuDst) { const uint8_t *p = (const uint8_t *)cpuDst; [ro appendString:@" dst="]; for (int i = 0; i < 16; i++) [ro appendFormat:@"%02x", p[i]]; }
+        return ro;
+    }
+    if ([path isEqualToString:@"/upoke"]) {
+        uint64_t a = strtoull((q[@"addr"] ?: @"0").UTF8String, NULL, 0);
+        NSString *hx = q[@"hex"] ?: @"";
+        if (!a || !hx.length) return @"usage: /upoke?addr=0x...&hex=4142...";
+        uint8_t buf[512]; int n = PSHexDecode(hx, buf, (int)sizeof buf);
+        if (n <= 0) return @"upoke: bad hex";
+        memcpy((void *)(uintptr_t)a, buf, (size_t)n);
+        NSMutableString *ro = [NSMutableString stringWithFormat:@"upoke %#llx n=%d now=", (unsigned long long)a, n];
+        for (int i = 0; i < n && i < 16; i++) [ro appendFormat:@"%02x", ((uint8_t *)(uintptr_t)a)[i]];
+        return ro;
+    }
     if ([path isEqualToString:@"/diag"]) return ps_lara_diag();
     if ([path isEqualToString:@"/trace"]) return ps_lara_trace();
     if ([path isEqualToString:@"/help"]) return
@@ -1662,6 +2037,13 @@ static NSString *TryRespring(void)
         if (maxhits == 0 || maxhits > 256) maxhits = 8;
         if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
         if ([q[@"slide"] isEqualToString:@"1"]) start += krw_info().kernelSlide;
+        if (!PSKnownKcRange(start, len))
+            return [NSString stringWithFormat:
+                    @"refused: 0x%llx+%lu 不在已知映射的 kernelcache 区间 [0x%llx..0x%llx]+slide（/safemap）",
+                    start, len, PS_KC_UNSLID_LO, PS_KC_UNSLID_HI];
+        if (len > PS_KFIND_MAX_LEN)
+            return [NSString stringWithFormat:@"refused: len=%lu > %llu；分块并沿返回的 next 续扫",
+                    len, (unsigned long long)PS_KFIND_MAX_LEN];
         NSMutableString *o = [NSMutableString stringWithFormat:@"kfind pat=%@ start=0x%llx len=%lu\n", phex, start, len];
         unsigned long hits = 0;
         // Forward-only 16-byte window scan: bulk-window retargets must be
@@ -1681,6 +2063,7 @@ static NSString *TryRespring(void)
                 break;
             }
             windows++;
+            if ((windows & 0x7FF) == 0) usleep(500);   // 节流：每 2048 窗 0.5 ms
             NSMutableData *join = [NSMutableData dataWithData:tail];
             uint64_t base = cur - tail.length;
             [join appendBytes:win length:16];
@@ -1703,7 +2086,7 @@ static NSString *TryRespring(void)
         }
         if (windows) [o appendFormat:@"windows=%lu ", windows];
         if (readErr) [o appendFormat:@"read_err=%@ ", readErr];
-        [o appendFormat:@"hits=%lu", hits];
+        [o appendFormat:@"hits=%lu next=0x%llx", hits, (cur < endAddr) ? cur : 0ULL];
         return o;
     }
     if ([path isEqualToString:@"/ps"]) {
@@ -1767,6 +2150,13 @@ static NSString *TryRespring(void)
         if (maxhits == 0 || maxhits > 256) maxhits = 8;
         if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
         if ([q[@"slide"] isEqualToString:@"1"]) start += krw_info().kernelSlide;
+        if (!PSKnownKcRange(start, len))
+            return [NSString stringWithFormat:
+                    @"refused: 0x%llx+%lu 不在已知映射的 kernelcache 区间 [0x%llx..0x%llx]+slide（/safemap）",
+                    start, len, PS_KC_UNSLID_LO, PS_KC_UNSLID_HI];
+        if (len > PS_KFIND_MAX_LEN)
+            return [NSString stringWithFormat:@"refused: len=%lu > %llu；分块并沿返回的 next 续扫",
+                    len, (unsigned long long)PS_KFIND_MAX_LEN];
         NSMutableString *o = [NSMutableString stringWithFormat:@"kfind pat=%@ start=0x%llx len=%lu\n", phex, start, len];
         unsigned long hits = 0;
         // Forward-only 16-byte window scan: bulk-window retargets must be
@@ -1786,6 +2176,7 @@ static NSString *TryRespring(void)
                 break;
             }
             windows++;
+            if ((windows & 0x7FF) == 0) usleep(500);   // 节流：每 2048 窗 0.5 ms
             NSMutableData *join = [NSMutableData dataWithData:tail];
             uint64_t base = cur - tail.length;
             [join appendBytes:win length:16];
@@ -1808,7 +2199,7 @@ static NSString *TryRespring(void)
         }
         if (windows) [o appendFormat:@"windows=%lu ", windows];
         if (readErr) [o appendFormat:@"read_err=%@ ", readErr];
-        [o appendFormat:@"hits=%lu", hits];
+        [o appendFormat:@"hits=%lu next=0x%llx", hits, (cur < endAddr) ? cur : 0ULL];
         return o;
     }
     if ([path isEqualToString:@"/ps"]) {

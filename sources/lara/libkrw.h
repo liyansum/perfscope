@@ -56,6 +56,10 @@ uint64_t ksym(const char *name);
 int krw_is_kptr(uint64_t v);
 int krw_va_to_pa(uint64_t va, uint64_t *pa);
 int krw_is_mapped(uint64_t va);
+// PTOV (phys->virt table, filled by the socket-carrier setup) — exported for /ptov
+uint64_t krw_ptov_pub(uint64_t pa);
+int krw_ptov_count_pub(void);
+int krw_ptov_dump_pub(uint64_t *pa, uint64_t *va, uint32_t *pages, int max);
 
 // Read API
 int kread64(uint64_t addr, uint64_t *out);
