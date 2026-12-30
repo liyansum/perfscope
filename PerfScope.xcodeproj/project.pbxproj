@@ -600,6 +600,7 @@
 					"$(SRCROOT)/sources/krw",
 					"$(SRCROOT)/sources/lara",
 					"$(SRCROOT)/sources/lara/TaskRop",
+					"$(SRCROOT)/sources/jinsb",
 					"$(SRCROOT)/sources/kaslr",
 				);
 				INFOPLIST_FILE = src/info.plist;
@@ -631,6 +632,7 @@
 					"$(SRCROOT)/sources/krw",
 					"$(SRCROOT)/sources/lara",
 					"$(SRCROOT)/sources/lara/TaskRop",
+					"$(SRCROOT)/sources/jinsb",
 					"$(SRCROOT)/sources/kaslr",
 				);
 				INFOPLIST_FILE = src/info.plist;
