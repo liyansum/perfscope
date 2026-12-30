@@ -1138,6 +1138,10 @@ static NSString *TryRespring(void)
 @property(nonatomic) NSUInteger hb;
 @end
 
+// 持久 IOConnect 连接（/ioopen 开，/iocall?ci=N 用，/ioclose 关）
+static uint32_t gIOConns[8];
+static int gIOConnCount = 0;
+
 @implementation PerfScopeViewController
 
 - (NSString *)header
@@ -1510,8 +1514,9 @@ static NSString *TryRespring(void)
                                     [o appendFormat:@"(scalar:%d)", ck];
                                 }
                             }
-                            // sel6 s_new_command_queue（0x408 零初始化 structIn → 16B structOut 取 queue id）→ sel7 删除
-                            uint8_t sin[0x408]; memset(sin, 0, sizeof sin);
+                            // sel6 s_new_command_queue（0x410 零初始化 structIn → 16B structOut 取 queue id）→ sel7 删除
+                            // 2026-12-30 实测：0x408 被拒(0xE00002C2)，0x410 通过 → [obj+0x270]=0x410
+                            uint8_t sin[0x410]; memset(sin, 0, sizeof sin);
                             uint8_t sout[16]; memset(sout, 0, sizeof sout);
                             size_t osz6 = 16;
                             kern_return_t k6 = callMethod(conn, 6, NULL, 0, sin, sizeof sin, NULL, NULL, sout, &osz6);
@@ -1549,14 +1554,19 @@ static NSString *TryRespring(void)
         NSString *klass = q[@"klass"].length ? q[@"klass"] : @"IOGPU";
         uint32_t type = (uint32_t)strtoul((q[@"type"] ?: @"1").UTF8String, NULL, 0);
         uint32_t sel = (uint32_t)strtoul((q[@"sel"] ?: @"0").UTF8String, NULL, 0);
-        uint32_t it = 0;
-        kern_return_t kr = getServices(0, matching(klass.UTF8String), &it);
-        if (kr != 0 || !it) return [NSString stringWithFormat:@"getServices(%s) kr=%d", klass.UTF8String, kr];
-        uint32_t svc = nextObj(it); release(it);
-        if (!svc) return @"no service";
+        int ci = q[@"ci"].length ? atoi(q[@"ci"].UTF8String) : -1;
         uint32_t conn = 0;
-        kern_return_t orr = openSvc(svc, mach_task_self(), type, &conn); release(svc);
-        if (orr != 0) return [NSString stringWithFormat:@"IOServiceOpen kr=%d", orr];
+        if (ci >= 0 && ci < 8 && gIOConns[ci]) {
+            conn = gIOConns[ci];
+        } else {
+            uint32_t it = 0;
+            kern_return_t kr = getServices(0, matching(klass.UTF8String), &it);
+            if (kr != 0 || !it) return [NSString stringWithFormat:@"getServices(%s) kr=%d", klass.UTF8String, kr];
+            uint32_t svc = nextObj(it); release(it);
+            if (!svc) return @"no service";
+            kern_return_t orr = openSvc(svc, mach_task_self(), type, &conn); release(svc);
+            if (orr != 0) return [NSString stringWithFormat:@"IOServiceOpen kr=%d", orr];
+        }
         uint64_t scin[16]; uint32_t nsc = 0;
         NSString *scs = q[@"scalars"] ?: @"";
         if (scs.length) {
@@ -1584,8 +1594,41 @@ static NSString *TryRespring(void)
             [ro appendFormat:@" | sout(%zu)=", soutsz];
             for (size_t i = 0; i < soutsz && i < 64; i++) [ro appendFormat:@"%02x", soutbuf[i]];
         }
-        closeSvc(conn);
+        if (ci < 0) closeSvc(conn);
         return ro;
+    }
+    if ([path isEqualToString:@"/ioopen"]) {
+        // 持久连接：/ioopen?klass=IOGPU&type=1 → ci=N；然后 /iocall?...&ci=N；/ioclose?ci=N
+        void *iok = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
+        if (!iok) return @"IOKit dlopen failed";
+        CFMutableDictionaryRef (*matching)(const char *) = dlsym(iok, "IOServiceMatching");
+        kern_return_t (*getServices)(mach_port_t, CFDictionaryRef, uint32_t *) = dlsym(iok, "IOServiceGetMatchingServices");
+        uint32_t (*nextObj)(uint32_t) = dlsym(iok, "IOIteratorNext");
+        kern_return_t (*openSvc)(uint32_t, mach_port_t, uint32_t, uint32_t *) = dlsym(iok, "IOServiceOpen");
+        void (*release)(uint32_t) = dlsym(iok, "IOObjectRelease");
+        if (!matching || !getServices || !nextObj || !openSvc || !release) return @"IOKit symbols missing";
+        if (gIOConnCount >= 8) return @"too many open conns";
+        NSString *klass = q[@"klass"].length ? q[@"klass"] : @"IOGPU";
+        uint32_t type = (uint32_t)strtoul((q[@"type"] ?: @"1").UTF8String, NULL, 0);
+        uint32_t it = 0;
+        kern_return_t kr = getServices(0, matching(klass.UTF8String), &it);
+        if (kr != 0 || !it) return [NSString stringWithFormat:@"getServices(%s) kr=%d", klass.UTF8String, kr];
+        uint32_t svc = nextObj(it); release(it);
+        if (!svc) return @"no service";
+        uint32_t conn = 0;
+        kern_return_t orr = openSvc(svc, mach_task_self(), type, &conn); release(svc);
+        if (orr != 0) return [NSString stringWithFormat:@"IOServiceOpen kr=%d", orr];
+        gIOConns[gIOConnCount] = conn;
+        return [NSString stringWithFormat:@"ioopen ci=%d conn=0x%x (%s type=%u)", gIOConnCount++, conn, klass.UTF8String, type];
+    }
+    if ([path isEqualToString:@"/ioclose"]) {
+        int ci = q[@"ci"].length ? atoi(q[@"ci"].UTF8String) : -1;
+        if (ci < 0 || ci >= 8 || !gIOConns[ci]) return @"bad ci";
+        void *iok = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
+        kern_return_t (*closeSvc)(uint32_t) = iok ? dlsym(iok, "IOServiceClose") : NULL;
+        kern_return_t kr = closeSvc ? closeSvc(gIOConns[ci]) : -1;
+        gIOConns[ci] = 0;
+        return [NSString stringWithFormat:@"ioclose ci=%d kr=%d", ci, kr];
     }
     if ([path isEqualToString:@"/diag"]) return ps_lara_diag();
     if ([path isEqualToString:@"/trace"]) return ps_lara_trace();
