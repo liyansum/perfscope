@@ -1963,6 +1963,18 @@ static uint64_t krw_ptov(uint64_t pa) {
     return 0;
 }
 
+// Exported for the PerfScope /ptov endpoint (DART page-table PAs -> VA).
+uint64_t krw_ptov_pub(uint64_t pa) { return krw_ptov(pa); }
+int krw_ptov_count_pub(void) { return gPtovCount; }
+// Dump the PTOV table: returns count, fills up to max entries of (pa, va, pages).
+int krw_ptov_dump_pub(uint64_t *pa, uint64_t *va, uint32_t *pages, int max) {
+    int n = gPtovCount < max ? gPtovCount : max;
+    for (int i = 0; i < n; i++) {
+        pa[i] = gPtov[i].pa; va[i] = gPtov[i].va; pages[i] = gPtov[i].pages;
+    }
+    return n;
+}
+
 static int krw_user_va_to_pa(uint64_t va, uint64_t *pa_out) {
     uint64_t pmap = gCtx.pmap;
     if (!krw_is_kptr(pmap)) return -1;

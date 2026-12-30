@@ -40,6 +40,10 @@ extern int64_t sandbox_extension_consume(const char *token);
 
 // lara bridge: AppleSmartIO 对象/DART 走查（krw_bridge.m），输出走 stdout
 extern void ds_smartio_probe(void);
+// libkrw PTOV 表（PA->VA），socket-carrier setup 时填
+extern uint64_t krw_ptov_pub(uint64_t pa);
+extern int krw_ptov_count_pub(void);
+extern int krw_ptov_dump_pub(uint64_t *pa, uint64_t *va, uint32_t *pages, int max);
 
 // /smartio: 调 ds_smartio_probe() 并把它的 stdout 抓回来（临时文件 + dup2）
 static NSString *PSCaptureSmartIOProbe(void)
@@ -1433,6 +1437,21 @@ static NSString *TryRespring(void)
     if ([path isEqualToString:@"/smartio"]) {
         if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
         return PSCaptureSmartIOProbe();
+    }
+    if ([path isEqualToString:@"/ptov"]) {
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        NSString *vs = q[@"pa"];
+        if (vs.length) {
+            uint64_t pa = strtoull(vs.UTF8String, NULL, 0);
+            uint64_t va = krw_ptov_pub(pa);
+            return [NSString stringWithFormat:@"ptov pa=0x%llx -> va=0x%llx", pa, va];
+        }
+        uint64_t pas[16], vas[16]; uint32_t pgs[16];
+        int n = krw_ptov_dump_pub(pas, vas, pgs, 16);
+        NSMutableString *o = [NSMutableString stringWithFormat:@"ptov entries=%d (count=%d)\n", n, krw_ptov_count_pub()];
+        for (int i = 0; i < n; i++)
+            [o appendFormat:@"  [%d] pa=0x%llx va=0x%llx pages=0x%x span=0x%llx\n", i, pas[i], vas[i], pgs[i], (unsigned long long)pgs[i] << 14];
+        return o;
     }
     if ([path isEqualToString:@"/diag"]) return ps_lara_diag();
     if ([path isEqualToString:@"/trace"]) return ps_lara_trace();
