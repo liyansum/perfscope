@@ -15,6 +15,8 @@
 #import "rootshell.h"
 #import "sandbox_token.h"
 #import "ps_jinsb.h"
+#import "Bridge.h"
+#import "Prefs.h"
 
 #import <UIKit/UIKit.h>
 #import <sys/sysctl.h>
@@ -2299,7 +2301,30 @@ static size_t gMetalLen = 0;
     if ([path isEqualToString:@"/inject"]) {
         if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
         int r = ps_fish_bootstrap();
-        return [NSString stringWithFormat:@"inject rc=%d ready=%d", r, ps_fish_ready()];
+        int rr = -1;
+        if (r == 0) rr = rl_start();
+        return [NSString stringWithFormat:@"inject rc=%d ready=%d rl_start=%d", r, ps_fish_ready(), rr];
+    }
+    if ([path isEqualToString:@"/tweaks"]) {
+        NSArray *names = rl_tweak_names();
+        NSMutableArray *out = [NSMutableArray array];
+        for (NSString *n in names) [out addObject:[NSString stringWithFormat:@"%@=%@", n, rl_tweak_on(n) ? @"on" : @"off"]];
+        return [out componentsJoinedByString:@" "];
+    }
+    if ([path isEqualToString:@"/tweak"]) {
+        NSString *name = q[@"name"];
+        if (!name.length) return @"用法: /tweak?name=MilkyWay&on=1|0 ；/tweaks 列全部";
+        if (q[@"on"].length == 0) return [NSString stringWithFormat:@"%@=%@", name, rl_tweak_on(name) ? @"on" : @"off"];
+        BOOL on = q[@"on"].intValue != 0;
+        rl_tweak_set(name, on);
+        return [NSString stringWithFormat:@"tweak %@ → %@ (需 /respring 后重新 /init + /inject 生效)", name, on ? @"on" : @"off"];
+    }
+    if ([path isEqualToString:@"/tweakpref"]) {
+        NSString *name = q[@"name"], *key = q[@"key"], *val = q[@"value"];
+        if (!name.length || !key.length) return @"用法: /tweakpref?name=NetHUD&key=fontSize&value=12";
+        if (val.length == 0) return [NSString stringWithFormat:@"%@.%@ = %@", name, key, prefs_get(name, key) ?: @"(default)"];
+        prefs_set(name, key, val);
+        return [NSString stringWithFormat:@"%@.%@ = %@", name, key, prefs_get(name, key) ?: @"(default)"];
     }
     if ([path isEqualToString:@"/rcui"]) {
         if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";

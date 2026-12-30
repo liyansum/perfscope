@@ -7,6 +7,44 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		B1000000000000000000084 /* Bridge.m in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000084 /* Bridge.m */; };
+		B1000000000000000000085 /* Hook.m in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000085 /* Hook.m */; };
+		B1000000000000000000086 /* TweakRT.m in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000086 /* TweakRT.m */; };
+		B1000000000000000000087 /* Prefs.m in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000087 /* Prefs.m */; };
+		B1000000000000000000088 /* ps_jinsb_stubs.m in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000088 /* ps_jinsb_stubs.m */; };
+		B1000000000000000000089 /* 2nd_Tweak.s in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000089 /* 2nd_Tweak.s */; };
+		B100000000000000000008A /* Atria_ARIBackgroundView.s in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000008A /* Atria_ARIBackgroundView.s */; };
+		B100000000000000000008B /* Atria_ARIDynamicView.s in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000008B /* Atria_ARIDynamicView.s */; };
+		B100000000000000000008C /* Atria_ARIEditManager.s in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000008C /* Atria_ARIEditManager.s */; };
+		B100000000000000000008D /* Atria_ARIEditingControlsView.s in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000008D /* Atria_ARIEditingControlsView.s */; };
+		B100000000000000000008E /* Atria_ARIEditingMainView.s in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000008E /* Atria_ARIEditingMainView.s */; };
+		B100000000000000000008F /* Atria_ARIFadeEffectView.s in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000008F /* Atria_ARIFadeEffectView.s */; };
+		B1000000000000000000090 /* Atria_ARILabelView.s in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000090 /* Atria_ARILabelView.s */; };
+		B1000000000000000000091 /* Atria_ARIOption.s in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000091 /* Atria_ARIOption.s */; };
+		B1000000000000000000092 /* Atria_ARIPageLabelView.s in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000092 /* Atria_ARIPageLabelView.s */; };
+		B1000000000000000000093 /* Atria_ARISettingCell.s in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000093 /* Atria_ARISettingCell.s */; };
+		B1000000000000000000094 /* Atria_ARISettingCollectionViewHost.s in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000094 /* Atria_ARISettingCollectionViewHost.s */; };
+		B1000000000000000000095 /* Atria_ARISplashViewController.s in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000095 /* Atria_ARISplashViewController.s */; };
+		B1000000000000000000096 /* Atria_ARITweakManager.s in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000096 /* Atria_ARITweakManager.s */; };
+		B1000000000000000000097 /* Atria_ARIWelcomeLabelView.s in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000097 /* Atria_ARIWelcomeLabelView.s */; };
+		B1000000000000000000098 /* Atria_AppLibrary.s in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000098 /* Atria_AppLibrary.s */; };
+		B1000000000000000000099 /* Atria_DockView.s in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000099 /* Atria_DockView.s */; };
+		B100000000000000000009A /* Atria_GridLayout.s in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000009A /* Atria_GridLayout.s */; };
+		B100000000000000000009B /* Atria_Helper.s in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000009B /* Atria_Helper.s */; };
+		B100000000000000000009C /* Atria_IconState.s in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000009C /* Atria_IconState.s */; };
+		B100000000000000000009D /* Atria_IconView.s in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000009D /* Atria_IconView.s */; };
+		B100000000000000000009E /* Atria_MainLayout.s in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000009E /* Atria_MainLayout.s */; };
+		B100000000000000000009F /* Atria_PageDots.s in Sources */ = {isa = PBXBuildFile; fileRef = B200000000000000000009F /* Atria_PageDots.s */; };
+		B10000000000000000000A0 /* Cylinder_Tweak.s in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000A0 /* Cylinder_Tweak.s */; };
+		B10000000000000000000A1 /* Dock5_Tweak.s in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000A1 /* Dock5_Tweak.s */; };
+		B10000000000000000000A2 /* DuoMirror_Tweak.s in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000A2 /* DuoMirror_Tweak.s */; };
+		B10000000000000000000A3 /* MilkyWay_MWBackgrounderManager.s in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000A3 /* MilkyWay_MWBackgrounderManager.s */; };
+		B10000000000000000000A4 /* MilkyWay_MWPassthroughWindow.s in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000A4 /* MilkyWay_MWPassthroughWindow.s */; };
+		B10000000000000000000A5 /* MilkyWay_MWSceneHelper.s in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000A5 /* MilkyWay_MWSceneHelper.s */; };
+		B10000000000000000000A6 /* MilkyWay_MWThemeManager.s in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000A6 /* MilkyWay_MWThemeManager.s */; };
+		B10000000000000000000A7 /* MilkyWay_MWWindowView.s in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000A7 /* MilkyWay_MWWindowView.s */; };
+		B10000000000000000000A8 /* MilkyWay_Tweak.s in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000A8 /* MilkyWay_Tweak.s */; };
+		B10000000000000000000A9 /* NetHUD_Tweak.s in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000A9 /* NetHUD_Tweak.s */; };
 		B10000000000000000000080 /* Inject.m in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000080 /* Inject.m */; };
 		B10000000000000000000081 /* Pump.m in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000081 /* Pump.m */; };
 		B10000000000000000000082 /* ps_jinsb_kernel.m in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000082 /* ps_jinsb_kernel.m */; };
@@ -98,6 +136,44 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		B2000000000000000000084 /* Bridge.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "Bridge.m"; sourceTree = "<group>"; };
+		B2000000000000000000085 /* Hook.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "Hook.m"; sourceTree = "<group>"; };
+		B2000000000000000000086 /* TweakRT.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "TweakRT.m"; sourceTree = "<group>"; };
+		B2000000000000000000087 /* Prefs.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "Prefs.m"; sourceTree = "<group>"; };
+		B2000000000000000000088 /* ps_jinsb_stubs.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "ps_jinsb_stubs.m"; sourceTree = "<group>"; };
+		B2000000000000000000089 /* 2nd_Tweak.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/2nd_Tweak.s"; sourceTree = "<group>"; };
+		B200000000000000000008A /* Atria_ARIBackgroundView.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_ARIBackgroundView.s"; sourceTree = "<group>"; };
+		B200000000000000000008B /* Atria_ARIDynamicView.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_ARIDynamicView.s"; sourceTree = "<group>"; };
+		B200000000000000000008C /* Atria_ARIEditManager.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_ARIEditManager.s"; sourceTree = "<group>"; };
+		B200000000000000000008D /* Atria_ARIEditingControlsView.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_ARIEditingControlsView.s"; sourceTree = "<group>"; };
+		B200000000000000000008E /* Atria_ARIEditingMainView.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_ARIEditingMainView.s"; sourceTree = "<group>"; };
+		B200000000000000000008F /* Atria_ARIFadeEffectView.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_ARIFadeEffectView.s"; sourceTree = "<group>"; };
+		B2000000000000000000090 /* Atria_ARILabelView.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_ARILabelView.s"; sourceTree = "<group>"; };
+		B2000000000000000000091 /* Atria_ARIOption.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_ARIOption.s"; sourceTree = "<group>"; };
+		B2000000000000000000092 /* Atria_ARIPageLabelView.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_ARIPageLabelView.s"; sourceTree = "<group>"; };
+		B2000000000000000000093 /* Atria_ARISettingCell.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_ARISettingCell.s"; sourceTree = "<group>"; };
+		B2000000000000000000094 /* Atria_ARISettingCollectionViewHost.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_ARISettingCollectionViewHost.s"; sourceTree = "<group>"; };
+		B2000000000000000000095 /* Atria_ARISplashViewController.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_ARISplashViewController.s"; sourceTree = "<group>"; };
+		B2000000000000000000096 /* Atria_ARITweakManager.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_ARITweakManager.s"; sourceTree = "<group>"; };
+		B2000000000000000000097 /* Atria_ARIWelcomeLabelView.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_ARIWelcomeLabelView.s"; sourceTree = "<group>"; };
+		B2000000000000000000098 /* Atria_AppLibrary.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_AppLibrary.s"; sourceTree = "<group>"; };
+		B2000000000000000000099 /* Atria_DockView.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_DockView.s"; sourceTree = "<group>"; };
+		B200000000000000000009A /* Atria_GridLayout.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_GridLayout.s"; sourceTree = "<group>"; };
+		B200000000000000000009B /* Atria_Helper.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_Helper.s"; sourceTree = "<group>"; };
+		B200000000000000000009C /* Atria_IconState.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_IconState.s"; sourceTree = "<group>"; };
+		B200000000000000000009D /* Atria_IconView.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_IconView.s"; sourceTree = "<group>"; };
+		B200000000000000000009E /* Atria_MainLayout.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_MainLayout.s"; sourceTree = "<group>"; };
+		B200000000000000000009F /* Atria_PageDots.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Atria_PageDots.s"; sourceTree = "<group>"; };
+		B20000000000000000000A0 /* Cylinder_Tweak.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Cylinder_Tweak.s"; sourceTree = "<group>"; };
+		B20000000000000000000A1 /* Dock5_Tweak.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/Dock5_Tweak.s"; sourceTree = "<group>"; };
+		B20000000000000000000A2 /* DuoMirror_Tweak.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/DuoMirror_Tweak.s"; sourceTree = "<group>"; };
+		B20000000000000000000A3 /* MilkyWay_MWBackgrounderManager.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/MilkyWay_MWBackgrounderManager.s"; sourceTree = "<group>"; };
+		B20000000000000000000A4 /* MilkyWay_MWPassthroughWindow.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/MilkyWay_MWPassthroughWindow.s"; sourceTree = "<group>"; };
+		B20000000000000000000A5 /* MilkyWay_MWSceneHelper.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/MilkyWay_MWSceneHelper.s"; sourceTree = "<group>"; };
+		B20000000000000000000A6 /* MilkyWay_MWThemeManager.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/MilkyWay_MWThemeManager.s"; sourceTree = "<group>"; };
+		B20000000000000000000A7 /* MilkyWay_MWWindowView.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/MilkyWay_MWWindowView.s"; sourceTree = "<group>"; };
+		B20000000000000000000A8 /* MilkyWay_Tweak.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/MilkyWay_Tweak.s"; sourceTree = "<group>"; };
+		B20000000000000000000A9 /* NetHUD_Tweak.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = "tweaks/NetHUD_Tweak.s"; sourceTree = "<group>"; };
 		B20000000000000000000080 /* Inject.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = Inject.m; sourceTree = "<group>"; };
 		B20000000000000000000081 /* Pump.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = Pump.m; sourceTree = "<group>"; };
 		B20000000000000000000082 /* ps_jinsb_kernel.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ps_jinsb_kernel.m; sourceTree = "<group>"; };
@@ -403,7 +479,45 @@
 				B20000000000000000000081 /* Pump.m */,
 				B20000000000000000000082 /* ps_jinsb_kernel.m */,
 				B20000000000000000000083 /* ps_jinsb_overlay.m */,
-			);
+							B2000000000000000000084 /* Bridge.m */,
+				B2000000000000000000085 /* Hook.m */,
+				B2000000000000000000086 /* TweakRT.m */,
+				B2000000000000000000087 /* Prefs.m */,
+				B2000000000000000000088 /* ps_jinsb_stubs.m */,
+				B2000000000000000000089 /* 2nd_Tweak.s */,
+				B200000000000000000008A /* Atria_ARIBackgroundView.s */,
+				B200000000000000000008B /* Atria_ARIDynamicView.s */,
+				B200000000000000000008C /* Atria_ARIEditManager.s */,
+				B200000000000000000008D /* Atria_ARIEditingControlsView.s */,
+				B200000000000000000008E /* Atria_ARIEditingMainView.s */,
+				B200000000000000000008F /* Atria_ARIFadeEffectView.s */,
+				B2000000000000000000090 /* Atria_ARILabelView.s */,
+				B2000000000000000000091 /* Atria_ARIOption.s */,
+				B2000000000000000000092 /* Atria_ARIPageLabelView.s */,
+				B2000000000000000000093 /* Atria_ARISettingCell.s */,
+				B2000000000000000000094 /* Atria_ARISettingCollectionViewHost.s */,
+				B2000000000000000000095 /* Atria_ARISplashViewController.s */,
+				B2000000000000000000096 /* Atria_ARITweakManager.s */,
+				B2000000000000000000097 /* Atria_ARIWelcomeLabelView.s */,
+				B2000000000000000000098 /* Atria_AppLibrary.s */,
+				B2000000000000000000099 /* Atria_DockView.s */,
+				B200000000000000000009A /* Atria_GridLayout.s */,
+				B200000000000000000009B /* Atria_Helper.s */,
+				B200000000000000000009C /* Atria_IconState.s */,
+				B200000000000000000009D /* Atria_IconView.s */,
+				B200000000000000000009E /* Atria_MainLayout.s */,
+				B200000000000000000009F /* Atria_PageDots.s */,
+				B20000000000000000000A0 /* Cylinder_Tweak.s */,
+				B20000000000000000000A1 /* Dock5_Tweak.s */,
+				B20000000000000000000A2 /* DuoMirror_Tweak.s */,
+				B20000000000000000000A3 /* MilkyWay_MWBackgrounderManager.s */,
+				B20000000000000000000A4 /* MilkyWay_MWPassthroughWindow.s */,
+				B20000000000000000000A5 /* MilkyWay_MWSceneHelper.s */,
+				B20000000000000000000A6 /* MilkyWay_MWThemeManager.s */,
+				B20000000000000000000A7 /* MilkyWay_MWWindowView.s */,
+				B20000000000000000000A8 /* MilkyWay_Tweak.s */,
+				B20000000000000000000A9 /* NetHUD_Tweak.s */,
+);
 			path = sources/jinsb;
 			sourceTree = "<group>";
 		};
@@ -549,6 +663,44 @@
 				B10000000000000000000081 /* Pump.m in Sources */,
 				B10000000000000000000082 /* ps_jinsb_kernel.m in Sources */,
 				B10000000000000000000083 /* ps_jinsb_overlay.m in Sources */,
+				B1000000000000000000084 /* Bridge.m in Sources */,
+				B1000000000000000000085 /* Hook.m in Sources */,
+				B1000000000000000000086 /* TweakRT.m in Sources */,
+				B1000000000000000000087 /* Prefs.m in Sources */,
+				B1000000000000000000088 /* ps_jinsb_stubs.m in Sources */,
+				B1000000000000000000089 /* 2nd_Tweak.s in Sources */,
+				B100000000000000000008A /* Atria_ARIBackgroundView.s in Sources */,
+				B100000000000000000008B /* Atria_ARIDynamicView.s in Sources */,
+				B100000000000000000008C /* Atria_ARIEditManager.s in Sources */,
+				B100000000000000000008D /* Atria_ARIEditingControlsView.s in Sources */,
+				B100000000000000000008E /* Atria_ARIEditingMainView.s in Sources */,
+				B100000000000000000008F /* Atria_ARIFadeEffectView.s in Sources */,
+				B1000000000000000000090 /* Atria_ARILabelView.s in Sources */,
+				B1000000000000000000091 /* Atria_ARIOption.s in Sources */,
+				B1000000000000000000092 /* Atria_ARIPageLabelView.s in Sources */,
+				B1000000000000000000093 /* Atria_ARISettingCell.s in Sources */,
+				B1000000000000000000094 /* Atria_ARISettingCollectionViewHost.s in Sources */,
+				B1000000000000000000095 /* Atria_ARISplashViewController.s in Sources */,
+				B1000000000000000000096 /* Atria_ARITweakManager.s in Sources */,
+				B1000000000000000000097 /* Atria_ARIWelcomeLabelView.s in Sources */,
+				B1000000000000000000098 /* Atria_AppLibrary.s in Sources */,
+				B1000000000000000000099 /* Atria_DockView.s in Sources */,
+				B100000000000000000009A /* Atria_GridLayout.s in Sources */,
+				B100000000000000000009B /* Atria_Helper.s in Sources */,
+				B100000000000000000009C /* Atria_IconState.s in Sources */,
+				B100000000000000000009D /* Atria_IconView.s in Sources */,
+				B100000000000000000009E /* Atria_MainLayout.s in Sources */,
+				B100000000000000000009F /* Atria_PageDots.s in Sources */,
+				B10000000000000000000A0 /* Cylinder_Tweak.s in Sources */,
+				B10000000000000000000A1 /* Dock5_Tweak.s in Sources */,
+				B10000000000000000000A2 /* DuoMirror_Tweak.s in Sources */,
+				B10000000000000000000A3 /* MilkyWay_MWBackgrounderManager.s in Sources */,
+				B10000000000000000000A4 /* MilkyWay_MWPassthroughWindow.s in Sources */,
+				B10000000000000000000A5 /* MilkyWay_MWSceneHelper.s in Sources */,
+				B10000000000000000000A6 /* MilkyWay_MWThemeManager.s in Sources */,
+				B10000000000000000000A7 /* MilkyWay_MWWindowView.s in Sources */,
+				B10000000000000000000A8 /* MilkyWay_Tweak.s in Sources */,
+				B10000000000000000000A9 /* NetHUD_Tweak.s in Sources */,
 );
 			runOnlyForDeploymentPostprocessing = 0;
 		};
