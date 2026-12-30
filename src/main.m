@@ -745,8 +745,14 @@ static int KRWReadRetry(uint64_t addr, void *out, size_t len)
 // 直接把 msg->data 指到目标地址再 recv：读未映射地址 = 内核 copy fault -> panic。
 // 所以 /kfind 只允许扫这个区间内、单次 <= 1 MiB（返回 next 续扫）、每 2048 窗
 // 睡 0.5 ms 节流。2026-12-30 用 66 MiB / 4.15M 窗的全段 /kfind 触发过一次 panic。
+//
+// 2026-12-30 #2：1 MiB 分块验证 —— [0x7004000, 0xaa04000) 全段可读（58 块
+// windows=65536/hits=0）；扫到 0xaa04000（__TEXT_BOOT_EXEC 0x8000 起，紧跟
+// __PRELINK_INFO 0xaa0c000..0xac48000）→ panic。boot-only 段在运行期没映射。
+// → 白名单上界收到 0xaa04000。之后的 __DATA_SPTM / __DATA 等不在 /kfind 白名单
+//   里（要读用 /kread，地址只取静态分析给出的确定值）。
 #define PS_KC_UNSLID_LO 0xfffffff007004000ULL
-#define PS_KC_UNSLID_HI 0xfffffff00af60000ULL
+#define PS_KC_UNSLID_HI 0xfffffff00aa04000ULL
 #define PS_KFIND_MAX_LEN (1ULL << 20)
 
 static BOOL PSKnownKcRange(uint64_t addr, uint64_t len)
