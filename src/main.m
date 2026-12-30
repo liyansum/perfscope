@@ -63,6 +63,21 @@ static NSString *PSCaptureSmartIOProbe(void)
     return out.length ? out : @"smartio: (no output)";
 }
 
+// hex string -> bytes; returns count
+static int PSHexDecode(NSString *s, uint8_t *out, int maxlen)
+{
+    const char *h = s.UTF8String;
+    size_t hn = strlen(h);
+    int n = 0;
+    for (size_t i = 0; i + 1 < hn && n < maxlen; i += 2) {
+        char duo[3] = { h[i], h[i+1], 0 };
+        unsigned v = 0;
+        if (sscanf(duo, "%2x", &v) != 1) break;
+        out[n++] = (uint8_t)v;
+    }
+    return n;
+}
+
 static NSString *SysVal(const char *name)
 {
     char buf[128] = {0};
@@ -1517,6 +1532,60 @@ static NSString *TryRespring(void)
             release(it);
         }
         return o;
+    }
+    if ([path isEqualToString:@"/iocall"]) {
+        // 通用 IOConnectCallMethod（不重编就能试 selector）：klass, type, sel, scalars(hex,逗号), sin(hex), scout(n), sout(n)
+        void *iok = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
+        if (!iok) return @"IOKit dlopen failed";
+        CFMutableDictionaryRef (*matching)(const char *) = dlsym(iok, "IOServiceMatching");
+        kern_return_t (*getServices)(mach_port_t, CFDictionaryRef, uint32_t *) = dlsym(iok, "IOServiceGetMatchingServices");
+        uint32_t (*nextObj)(uint32_t) = dlsym(iok, "IOIteratorNext");
+        kern_return_t (*openSvc)(uint32_t, mach_port_t, uint32_t, uint32_t *) = dlsym(iok, "IOServiceOpen");
+        kern_return_t (*closeSvc)(uint32_t) = dlsym(iok, "IOServiceClose");
+        void (*release)(uint32_t) = dlsym(iok, "IOObjectRelease");
+        kern_return_t (*callMethod)(uint32_t, uint32_t, const uint64_t *, uint32_t, const void *, size_t,
+                                    uint64_t *, uint32_t *, void *, size_t *) = dlsym(iok, "IOConnectCallMethod");
+        if (!matching || !getServices || !nextObj || !openSvc || !closeSvc || !release || !callMethod) return @"IOKit symbols missing";
+        NSString *klass = q[@"klass"].length ? q[@"klass"] : @"IOGPU";
+        uint32_t type = (uint32_t)strtoul((q[@"type"] ?: @"1").UTF8String, NULL, 0);
+        uint32_t sel = (uint32_t)strtoul((q[@"sel"] ?: @"0").UTF8String, NULL, 0);
+        uint32_t it = 0;
+        kern_return_t kr = getServices(0, matching(klass.UTF8String), &it);
+        if (kr != 0 || !it) return [NSString stringWithFormat:@"getServices(%s) kr=%d", klass.UTF8String, kr];
+        uint32_t svc = nextObj(it); release(it);
+        if (!svc) return @"no service";
+        uint32_t conn = 0;
+        kern_return_t orr = openSvc(svc, mach_task_self(), type, &conn); release(svc);
+        if (orr != 0) return [NSString stringWithFormat:@"IOServiceOpen kr=%d", orr];
+        uint64_t scin[16]; uint32_t nsc = 0;
+        NSString *scs = q[@"scalars"] ?: @"";
+        if (scs.length) {
+            for (NSString *t in [scs componentsSeparatedByString:@","]) {
+                if (nsc >= 16) break;
+                scin[nsc++] = strtoull(t.UTF8String, NULL, 0);
+            }
+        }
+        uint8_t sinbuf[8192]; int sinlen = 0;
+        NSString *sinhex = q[@"sin"] ?: @"";
+        if (sinhex.length) sinlen = PSHexDecode(sinhex, sinbuf, (int)sizeof sinbuf);
+        uint32_t scout = (uint32_t)strtoul((q[@"scout"] ?: @"0").UTF8String, NULL, 0);
+        uint64_t scoutv[16]; memset(scoutv, 0, sizeof scoutv);
+        if (scout > 16) scout = 16;
+        uint32_t scoutcnt = scout;
+        size_t soutsz = (size_t)strtoul((q[@"sout"] ?: @"0").UTF8String, NULL, 0);
+        uint8_t soutbuf[8192]; memset(soutbuf, 0, sizeof soutbuf);
+        if (soutsz > sizeof soutbuf) soutsz = sizeof soutbuf;
+        kern_return_t ck = callMethod(conn, sel, nsc ? scin : NULL, nsc, sinlen ? sinbuf : NULL, (size_t)sinlen,
+                                      scout ? scoutv : NULL, scout ? &scoutcnt : NULL,
+                                      soutsz ? soutbuf : NULL, soutsz ? &soutsz : NULL);
+        NSMutableString *ro = [NSMutableString stringWithFormat:@"iocall %s type=%u sel=%u kr=%d", klass.UTF8String, type, sel, ck];
+        for (uint32_t i = 0; i < scoutcnt && i < 16; i++) [ro appendFormat:@" | sc%u=0x%llx", i, (unsigned long long)scoutv[i]];
+        if (soutsz) {
+            [ro appendFormat:@" | sout(%zu)=", soutsz];
+            for (size_t i = 0; i < soutsz && i < 64; i++) [ro appendFormat:@"%02x", soutbuf[i]];
+        }
+        closeSvc(conn);
+        return ro;
     }
     if ([path isEqualToString:@"/diag"]) return ps_lara_diag();
     if ([path isEqualToString:@"/trace"]) return ps_lara_trace();
