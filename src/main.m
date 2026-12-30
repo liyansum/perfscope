@@ -1311,9 +1311,9 @@ static NSString *TryRespring(void)
     struct sockaddr_in a; memset(&a, 0, sizeof a);
     a.sin_family = AF_INET;
     a.sin_port = htons(8901);
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
     if (bind(fd, (struct sockaddr *)&a, sizeof a) != 0 || listen(fd, 16) != 0) {
-        [self log:[NSString stringWithFormat:@"HTTP: bind 127.0.0.1:8901 失败 errno=%d %s", errno, strerror(errno)]];
+        [self log:[NSString stringWithFormat:@"HTTP: bind 0.0.0.0:8901 失败 errno=%d %s", errno, strerror(errno)]];
         close(fd);
         return;
     }
@@ -1331,7 +1331,7 @@ static NSString *TryRespring(void)
         if (c >= 0) dispatch_async(hq, ^{ [me handleClient:c]; });
     });
     dispatch_resume(src);
-    [self log:@"HTTP 控制已监听 http://127.0.0.1:8901/ （iSH 里 curl http://127.0.0.1:8901/help）"];
+    [self log:@"HTTP 控制已监听 http://0.0.0.0:8901/ （本机 127.0.0.1:8901，局域网用本机 Wi-Fi IP:8901）"];
 }
 
 - (void)handleClient:(int)fd
@@ -1377,7 +1377,7 @@ static NSString *TryRespring(void)
     if ([path isEqualToString:@"/diag"]) return ps_lara_diag();
     if ([path isEqualToString:@"/trace"]) return ps_lara_trace();
     if ([path isEqualToString:@"/help"]) return
-        @"PerfScope HTTP control (127.0.0.1:8901)\n"
+        @"PerfScope HTTP control (0.0.0.0:8901, LAN-reachable)\n"
         @"  /ping\n  /status\n  /init\n  /snap\n  /probe\n"
         @"  /sysctl?name=hw.machine\n"
         @"  /kread?addr=0xfffffff...&len=64[&slide=1]      (single, <=16B aligned)\n  /mread?addr=&len=&slide=1   (chunked 16B windows, retry)\n  /mwrite?addr=&hex=&slide=1  (RMW window write + verify; needs /armwrite)\n  /save?tag=&addr=&len=  /restore?tag=  /snaps\n  /ps   /kfind?pat=hex&start=&len=  /features\n  /bulkreset  (explicit end+begin; only after a backward-refused message)\n  /quiesce?ms=3000  (drain ANE unload queue)\n  /bulkbegin  /bulkend  (16-byte bulk window fast reads, no ANE model load)\n  /xpaci?val=0x...   /xpacd?val=0x...\n"

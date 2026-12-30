@@ -41,6 +41,8 @@
             </array>
         </dict>
     </dict>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>PerfScope exposes its local control endpoint on port 8901 for local analysis.</string>
     <key>UIFileSharingEnabled</key>
     <true/>
     <key>UILaunchScreen</key>
