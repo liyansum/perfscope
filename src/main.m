@@ -1632,6 +1632,24 @@ static int gIOConnCount = 0;
         gIOConns[ci] = 0;
         return [NSString stringWithFormat:@"ioclose ci=%d kr=%d", ci, kr];
     }
+    if ([path isEqualToString:@"/metal"]) {
+        // 走官方 Metal 路径取 GPU device/queue/buffer（触发 IOGPU/AGX 正常映射路径）
+        void *mf = dlopen("/System/Library/Frameworks/Metal.framework/Metal", RTLD_NOW);
+        if (!mf) return @"Metal dlopen failed";
+        id (*createDev)(void) = (id (*)(void))dlsym(mf, "MTLCreateSystemDefaultDevice");
+        if (!createDev) return @"no MTLCreateSystemDefaultDevice";
+        id dev = createDev();
+        if (!dev) return @"metal: no device";
+        id (*m0)(id, SEL) = (id (*)(id, SEL))(void *)objc_msgSend;
+        id nm = m0(dev, NSSelectorFromString(@"name"));
+        id q2 = m0(dev, NSSelectorFromString(@"newCommandQueue"));
+        size_t mlen = q[@"len"].length ? (size_t)strtoul(q[@"len"].UTF8String, NULL, 0) : 0x4000;
+        if (!mlen || mlen > (16 << 20)) mlen = 0x4000;
+        id (*m2)(id, SEL, size_t, unsigned long) = (id (*)(id, SEL, size_t, unsigned long))(void *)objc_msgSend;
+        id buf = m2(dev, NSSelectorFromString(@"newBufferWithLength:options:"), mlen, 0);
+        return [NSString stringWithFormat:@"metal dev=%@ queue=%p buf=%p len=%zu",
+                nm, (__bridge void *)q2, (__bridge void *)buf, mlen];
+    }
     if ([path isEqualToString:@"/diag"]) return ps_lara_diag();
     if ([path isEqualToString:@"/trace"]) return ps_lara_trace();
     if ([path isEqualToString:@"/help"]) return
