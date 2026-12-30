@@ -1583,8 +1583,9 @@ static int gIOConnCount = 0;
         if (scout > 16) scout = 16;
         uint32_t scoutcnt = scout;
         size_t soutsz = (size_t)strtoul((q[@"sout"] ?: @"0").UTF8String, NULL, 0);
-        uint8_t soutbuf[8192]; memset(soutbuf, 0, sizeof soutbuf);
-        if (soutsz > sizeof soutbuf) soutsz = sizeof soutbuf;
+        if (soutsz > (32u << 20)) soutsz = 32u << 20;   // 上限 32MB（sel8 要 ~17MB）
+        uint8_t *soutbuf = soutsz ? calloc(1, soutsz) : NULL;
+        if (soutsz && !soutbuf) return @"sout alloc failed";
         kern_return_t ck = callMethod(conn, sel, nsc ? scin : NULL, nsc, sinlen ? sinbuf : NULL, (size_t)sinlen,
                                       scout ? scoutv : NULL, scout ? &scoutcnt : NULL,
                                       soutsz ? soutbuf : NULL, soutsz ? &soutsz : NULL);
@@ -1594,6 +1595,7 @@ static int gIOConnCount = 0;
             [ro appendFormat:@" | sout(%zu)=", soutsz];
             for (size_t i = 0; i < soutsz && i < 64; i++) [ro appendFormat:@"%02x", soutbuf[i]];
         }
+        if (soutbuf) free(soutbuf);
         if (ci < 0) closeSvc(conn);
         return ro;
     }
