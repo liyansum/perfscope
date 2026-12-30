@@ -14,6 +14,7 @@
 #import "krw_safe.h"
 #import "rootshell.h"
 #import "sandbox_token.h"
+#import "ps_jinsb.h"
 
 #import <UIKit/UIKit.h>
 #import <sys/sysctl.h>
@@ -1904,20 +1905,21 @@ static NSString *TryRespring(void)
         if (cr != 0) return [NSString stringWithFormat:@"RemoteCall init failed: %s", err];
         return [NSString stringWithFormat:@"RemoteCall init OK on %@ (rc_ready=%d)", proc, ps_lara_rc_ready()];
     }
+    if ([path isEqualToString:@"/inject"]) {
+        if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
+        int r = ps_fish_bootstrap();
+        return [NSString stringWithFormat:@"inject rc=%d ready=%d", r, ps_fish_ready()];
+    }
     if ([path isEqualToString:@"/rcui"]) {
         if (!self.krwReady && ![self ensureKrw]) return @"krw not ready";
-        if (!ps_lara_rc_ready()) {
-            char e0[256] = {0};
-            if (ps_lara_rc_init("SpringBoard", e0, sizeof e0) != 0)
-                return [NSString stringWithFormat:@"rc init failed: %s", e0];
-        }
+        if (!ps_fish_ready()) return @"rcui: inject not ready — call /inject first";
         NSString *op = q[@"op"] ?: @"show";
         if ([op isEqualToString:@"hide"]) {
-            int r = ps_lara_rcui_hide();
+            int r = ps_fish_hide();
             return [NSString stringWithFormat:@"rcui hide rc=%d", r];
         }
         if ([op isEqualToString:@"remove"]) {
-            int r = ps_lara_rcui_remove();
+            int r = ps_fish_remove();
             return [NSString stringWithFormat:@"rcui remove rc=%d", r];
         }
         NSFileManager *fm = NSFileManager.defaultManager;
@@ -1937,7 +1939,7 @@ static NSString *TryRespring(void)
         double w = q[@"w"] ? q[@"w"].doubleValue : 150.0;
         double h = q[@"h"] ? q[@"h"].doubleValue : 212.0;
         char err[256] = {0};
-        int r = ps_lara_rcui_show(paths, x, y, w, h, err, sizeof err);
+        int r = ps_fish_show(paths, x, y, w, h, err, sizeof err);
         return [NSString stringWithFormat:@"rcui show rc=%d frames=%lu (%.0f,%.0f %.0fx%.0f) %s",
                 r, (unsigned long)paths.count, x, y, w, h, err];
     }

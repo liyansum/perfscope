@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		B10000000000000000000080 /* Inject.m in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000080 /* Inject.m */; };
+		B10000000000000000000081 /* Pump.m in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000081 /* Pump.m */; };
+		B10000000000000000000082 /* ps_jinsb_kernel.m in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000082 /* ps_jinsb_kernel.m */; };
+		B10000000000000000000083 /* ps_jinsb_overlay.m in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000083 /* ps_jinsb_overlay.m */; };
 		C10000000000000000000001 /* rcov_frame_00.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000001 /* rcov_frame_00.png */; };
 		C10000000000000000000002 /* rcov_frame_01.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000002 /* rcov_frame_01.png */; };
 		C10000000000000000000003 /* rcov_frame_02.png in Resources */ = {isa = PBXBuildFile; fileRef = C20000000000000000000003 /* rcov_frame_02.png */; };
@@ -94,6 +98,10 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		B20000000000000000000080 /* Inject.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = Inject.m; sourceTree = "<group>"; };
+		B20000000000000000000081 /* Pump.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = Pump.m; sourceTree = "<group>"; };
+		B20000000000000000000082 /* ps_jinsb_kernel.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ps_jinsb_kernel.m; sourceTree = "<group>"; };
+		B20000000000000000000083 /* ps_jinsb_overlay.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ps_jinsb_overlay.m; sourceTree = "<group>"; };
 		C20000000000000000000001 /* rcov_frame_00.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_00.png; sourceTree = "<group>"; };
 		C20000000000000000000002 /* rcov_frame_01.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_01.png; sourceTree = "<group>"; };
 		C20000000000000000000003 /* rcov_frame_02.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = rcov_frame_02.png; sourceTree = "<group>"; };
@@ -216,6 +224,7 @@
 				A40000000000000000000005 /* krw */,
 				A40000000000000000000007 /* kaslr */,
 				B40000000000000000000001 /* lara */,
+				B40000000000000000000004 /* jinsb */,
 				A40000000000000000000006 /* resources */,
 				A40000000000000000000003 /* Frameworks */,
 				A40000000000000000000004 /* Products */,
@@ -387,6 +396,17 @@
 			path = pe;
 			sourceTree = "<group>";
 		};
+		B40000000000000000000004 /* jinsb */ = {
+			isa = PBXGroup;
+			children = (
+				B20000000000000000000080 /* Inject.m */,
+				B20000000000000000000081 /* Pump.m */,
+				B20000000000000000000082 /* ps_jinsb_kernel.m */,
+				B20000000000000000000083 /* ps_jinsb_overlay.m */,
+			);
+			path = sources/jinsb;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -525,7 +545,11 @@
 				B10000000000000000000070 /* persistence.m in Sources */,
 				B10000000000000000000071 /* tweetnacl.c in Sources */,
 				B10000000000000000000072 /* lara_ed25519.c in Sources */,
-			);
+							B10000000000000000000080 /* Inject.m in Sources */,
+				B10000000000000000000081 /* Pump.m in Sources */,
+				B10000000000000000000082 /* ps_jinsb_kernel.m in Sources */,
+				B10000000000000000000083 /* ps_jinsb_overlay.m in Sources */,
+);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
