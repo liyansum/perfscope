@@ -1142,6 +1142,13 @@ static NSString *TryRespring(void)
 static uint32_t gIOConns[8];
 static int gIOConnCount = 0;
 
+// /gpublit 实验用的常驻 Metal 对象（显存 buffer + 队列）
+static id gMetalDev = nil;
+static id gMetalQueue = nil;
+static id gMetalSrc = nil;
+static id gMetalDst = nil;
+static size_t gMetalLen = 0;
+
 @implementation PerfScopeViewController
 
 - (NSString *)header
@@ -1681,6 +1688,65 @@ static int gIOConnCount = 0;
             [ro appendFormat:@" | [%d] gpu=0x%llx cpu=%p", i, (unsigned long long)ga, cp];
             CFRelease((CFTypeRef)buf);
         }
+        return ro;
+    }
+    if ([path isEqualToString:@"/gpublit"]) {
+        // 常驻 src/dst 两个 MTLBuffer；可选填字节；用 GPU blit 引擎拷 src→dst 后读回 dst
+        void *mf = dlopen("/System/Library/Frameworks/Metal.framework/Metal", RTLD_NOW);
+        if (!mf) return @"Metal dlopen failed";
+        if (!gMetalDev) {
+            id (*createDev)(void) = (id (*)(void))dlsym(mf, "MTLCreateSystemDefaultDevice");
+            if (!createDev) return @"no MTLCreateSystemDefaultDevice";
+            gMetalDev = createDev();
+            if (!gMetalDev) return @"gpublit: no device";
+            gMetalQueue = ((id (*)(id, SEL))(void *)objc_msgSend)(gMetalDev, NSSelectorFromString(@"newCommandQueue"));
+        }
+        size_t mlen = q[@"len"].length ? (size_t)strtoul(q[@"len"].UTF8String, NULL, 0) : 0x4000;
+        if (!mlen || mlen > (16 << 20)) mlen = 0x4000;
+        if (!gMetalSrc || gMetalLen != mlen) {
+            SEL selNew = NSSelectorFromString(@"newBufferWithLength:options:");
+            id (*msgNew)(id, SEL, size_t, unsigned long) = (id (*)(id, SEL, size_t, unsigned long))(void *)objc_msgSend;
+            gMetalSrc = msgNew(gMetalDev, selNew, mlen, 0);
+            gMetalDst = msgNew(gMetalDev, selNew, mlen, 0);
+            gMetalLen = mlen;
+            if (!gMetalSrc || !gMetalDst) { gMetalSrc = nil; gMetalDst = nil; gMetalLen = 0; return @"gpublit: buffer alloc failed"; }
+        }
+        uint64_t gpuSrc = ((uint64_t (*)(id, SEL))(void *)objc_msgSend)(gMetalSrc, NSSelectorFromString(@"gpuAddress"));
+        uint64_t gpuDst = ((uint64_t (*)(id, SEL))(void *)objc_msgSend)(gMetalDst, NSSelectorFromString(@"gpuAddress"));
+        void *cpuSrc = ((void *(*)(id, SEL))(void *)objc_msgSend)(gMetalSrc, NSSelectorFromString(@"contents"));
+        void *cpuDst = ((void *(*)(id, SEL))(void *)objc_msgSend)(gMetalDst, NSSelectorFromString(@"contents"));
+        if (q[@"fill"].length && cpuSrc) {
+            unsigned v = 0; sscanf(q[@"fill"].UTF8String, "%x", &v);
+            memset(cpuSrc, v & 0xff, mlen);
+        }
+        if (q[@"dfill"].length && cpuDst) {
+            unsigned d = 0; sscanf(q[@"dfill"].UTF8String, "%x", &d);
+            memset(cpuDst, d & 0xff, mlen);
+        }
+        id cb = ((id (*)(id, SEL))(void *)objc_msgSend)(gMetalQueue, NSSelectorFromString(@"commandBuffer"));
+        id bl = ((id (*)(id, SEL))(void *)objc_msgSend)(cb, NSSelectorFromString(@"blitCommandEncoder"));
+        ((void (*)(id, SEL, id, unsigned long, id, unsigned long, unsigned long))(void *)objc_msgSend)(
+            bl, NSSelectorFromString(@"copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:"),
+            gMetalSrc, 0, gMetalDst, 0, mlen);
+        ((void (*)(id, SEL))(void *)objc_msgSend)(bl, NSSelectorFromString(@"endEncoding"));
+        ((void (*)(id, SEL))(void *)objc_msgSend)(cb, NSSelectorFromString(@"commit"));
+        ((void (*)(id, SEL))(void *)objc_msgSend)(cb, NSSelectorFromString(@"waitUntilCompleted"));
+        long st = ((long (*)(id, SEL))(void *)objc_msgSend)(cb, NSSelectorFromString(@"status"));
+        NSMutableString *ro = [NSMutableString stringWithFormat:@"gpublit len=%zu src={gpu=0x%llx cpu=%p} dst={gpu=0x%llx cpu=%p} status=%ld",
+            mlen, (unsigned long long)gpuSrc, cpuSrc, (unsigned long long)gpuDst, cpuDst, st];
+        if (cpuSrc) { const uint8_t *p = (const uint8_t *)cpuSrc; [ro appendString:@" src="]; for (int i = 0; i < 16; i++) [ro appendFormat:@"%02x", p[i]]; }
+        if (cpuDst) { const uint8_t *p = (const uint8_t *)cpuDst; [ro appendString:@" dst="]; for (int i = 0; i < 16; i++) [ro appendFormat:@"%02x", p[i]]; }
+        return ro;
+    }
+    if ([path isEqualToString:@"/upoke"]) {
+        uint64_t a = strtoull((q[@"addr"] ?: @"0").UTF8String, NULL, 0);
+        NSString *hx = q[@"hex"] ?: @"";
+        if (!a || !hx.length) return @"usage: /upoke?addr=0x...&hex=4142...";
+        uint8_t buf[512]; int n = PSHexDecode(hx, buf, (int)sizeof buf);
+        if (n <= 0) return @"upoke: bad hex";
+        memcpy((void *)(uintptr_t)a, buf, (size_t)n);
+        NSMutableString *ro = [NSMutableString stringWithFormat:@"upoke %#llx n=%d now=", (unsigned long long)a, n];
+        for (int i = 0; i < n && i < 16; i++) [ro appendFormat:@"%02x", ((uint8_t *)(uintptr_t)a)[i]];
         return ro;
     }
     if ([path isEqualToString:@"/diag"]) return ps_lara_diag();
