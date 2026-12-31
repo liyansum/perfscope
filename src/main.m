@@ -1759,6 +1759,22 @@ static size_t gMetalLen = 0;
         for (int i = 0; i < n && i < 16; i++) [ro appendFormat:@"%02x", ((uint8_t *)(uintptr_t)a)[i]];
         return ro;
     }
+    if ([path isEqualToString:@"/mmapstress"]) {
+        // 页表分配压力：mmap 一段新 VA 并逐页 touch（触发 pmap 页表页分配/retype）；默认结束后 munmap，keep=1 保留
+        size_t mb = q[@"mb"].length ? (size_t)strtoul(q[@"mb"].UTF8String, NULL, 0) : 32;
+        if (!mb) mb = 32;
+        if (mb > 1024) mb = 1024;
+        size_t sz = mb << 20;
+        uint8_t *p = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (p == MAP_FAILED) return [NSString stringWithFormat:@"mmapstress: mmap failed errno=%d", errno];
+        size_t touched = 0;
+        for (size_t off = 0; off < sz; off += 16384) { p[off] = (uint8_t)((off >> 14) & 0xff); touched++; }
+        if (!q[@"keep"].length) {
+            munmap(p, sz);
+            return [NSString stringWithFormat:@"mmapstress mb=%zu pages=%zu munmapped", mb, touched];
+        }
+        return [NSString stringWithFormat:@"mmapstress mb=%zu pages=%zu kept addr=%p", mb, touched, p];
+    }
     if ([path isEqualToString:@"/diag"]) return ps_lara_diag();
     if ([path isEqualToString:@"/trace"]) return ps_lara_trace();
     if ([path isEqualToString:@"/help"]) return
