@@ -1197,6 +1197,26 @@ static id gMetalSrc = nil;
 static id gMetalDst = nil;
 static size_t gMetalLen = 0;
 
+// /racermet: churn source = Metal buffer alloc/release (this is the path that actually touches UAT state),
+// race writer = KRWChunkWrite at the target VA (a PA-form page folded through /ptov).
+static size_t gRaceLen = 0x8000;
+
+static void *RaceMetalThread(void *arg)
+{
+    uint32_t iters = (uint32_t)(uintptr_t)arg;
+    SEL selNew = NSSelectorFromString(@"newBufferWithLength:options:");
+    SEL selRel = NSSelectorFromString(@"release");
+    id (*msgNew)(id, SEL, size_t, unsigned long) = (id (*)(id, SEL, size_t, unsigned long))(void *)objc_msgSend;
+    void (*msgRel)(id, SEL) = (void (*)(id, SEL))(void *)objc_msgSend;
+    for (uint32_t i = 0; i < iters && !gRaceStop; i++) {
+        id buf = gMetalDev ? msgNew(gMetalDev, selNew, gRaceLen, 0) : nil;
+        if (buf) msgRel(buf, selRel);
+        __sync_fetch_and_add(&gRaceMaps, 1);
+    }
+    gRaceStop = 1;
+    return NULL;
+}
+
 @implementation PerfScopeViewController
 
 - (NSString *)header
@@ -1592,6 +1612,25 @@ static size_t gMetalLen = 0;
             release(it);
         }
         return o;
+    }
+    if ([path isEqualToString:@"/racermet"]) {
+        uint64_t addr = strtoull((q[@"addr"] ?: @"0").UTF8String, NULL, 0);
+        int iters = atoi((q[@"iters"] ?: @"2000").UTF8String);
+        int delayus = atoi((q[@"delayus"] ?: @"0").UTF8String);
+        size_t mlen = (size_t)strtoul((q[@"len"] ?: @"0x8000").UTF8String, NULL, 0);
+        if (!addr || iters <= 0) return @"usage: /racermet?addr=<va>&len=0x8000&iters=2000[&delayus=0]";
+        if (!gMetalDev) return @"no Metal device (call /gpublit first)";
+        gRaceAddr = addr; gRaceLen = mlen ? mlen : 0x8000;
+        gRaceStop = 0; gRaceMaps = 0; gRaceWrites = 0; gRaceHits = 0;
+        pthread_t tm, tw;
+        pthread_create(&tm, NULL, RaceMetalThread, (void *)(intptr_t)iters);
+        if (delayus > 0) usleep((useconds_t)delayus);
+        pthread_create(&tw, NULL, RaceWriteThread, NULL);
+        pthread_join(tm, NULL);
+        pthread_join(tw, NULL);
+        return [NSString stringWithFormat:@"racermet addr=0x%llx len=%zu maps=%llu writes=%llu hits=%llu",
+                (unsigned long long)addr, gRaceLen, (unsigned long long)gRaceMaps,
+                (unsigned long long)gRaceWrites, (unsigned long long)gRaceHits];
     }
     if ([path isEqualToString:@"/raceret"]) {
         uint64_t addr = strtoull((q[@"addr"] ?: @"0").UTF8String, NULL, 0);
