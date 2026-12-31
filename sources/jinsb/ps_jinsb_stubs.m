@@ -11,3 +11,6 @@ NSString *script_eval(NSString *code) { (void)code; return nil; }
 NSArray<NSDictionary *> *sources_prefs_schema(NSString *identifier) { (void)identifier; return nil; }
 
 NSArray<NSString *> *jinsb_cylinder_options(void) { return @[ @"Cube" ]; }
+
+// Cylinder_Tweak.s branches to jinsb_cylinder_start (Cylinder/CylinderDriver.m upstream, not ported).
+void jinsb_cylinder_start(void) {}

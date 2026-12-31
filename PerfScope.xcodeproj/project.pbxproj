@@ -761,6 +761,8 @@
 					"$(inherited)",
 					"-lcompression",
 					"-lz",
+					"-lc++",
+					"-lc++abi",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.research.perfscope;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -793,6 +795,8 @@
 					"$(inherited)",
 					"-lcompression",
 					"-lz",
+					"-lc++",
+					"-lc++abi",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.research.perfscope;
 				PRODUCT_NAME = "$(TARGET_NAME)";
