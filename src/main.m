@@ -1704,6 +1704,16 @@ static size_t gMetalLen = 0;
             if (!gMetalDev) return @"gpublit: no device";
             gMetalQueue = ((id (*)(id, SEL))(void *)objc_msgSend)(gMetalDev, NSSelectorFromString(@"newCommandQueue"));
         }
+        if (q[@"drop"].length) {
+            if (gMetalSrc) { ((void (*)(id, SEL))(void *)objc_msgSend)(gMetalSrc, NSSelectorFromString(@"release")); gMetalSrc = nil; }
+            if (gMetalDst) { ((void (*)(id, SEL))(void *)objc_msgSend)(gMetalDst, NSSelectorFromString(@"release")); gMetalDst = nil; }
+            gMetalLen = 0;
+        }
+        if (q[@"newq"].length) {
+            if (gMetalQueue) { ((void (*)(id, SEL))(void *)objc_msgSend)(gMetalQueue, NSSelectorFromString(@"release")); gMetalQueue = nil; }
+            gMetalQueue = ((id (*)(id, SEL))(void *)objc_msgSend)(gMetalDev, NSSelectorFromString(@"newCommandQueue"));
+            if (!gMetalQueue) return @"gpublit: new queue failed";
+        }
         size_t mlen = q[@"len"].length ? (size_t)strtoul(q[@"len"].UTF8String, NULL, 0) : 0x4000;
         if (!mlen || mlen > (16 << 20)) mlen = 0x4000;
         if (!gMetalSrc || gMetalLen != mlen) {
