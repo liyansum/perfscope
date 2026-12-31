@@ -1816,6 +1816,7 @@ static void *RaceMetalThread(void *arg)
             if (gMetalSrc) { ((void (*)(id, SEL))(void *)objc_msgSend)(gMetalSrc, NSSelectorFromString(@"release")); gMetalSrc = nil; }
             if (gMetalDst) { ((void (*)(id, SEL))(void *)objc_msgSend)(gMetalDst, NSSelectorFromString(@"release")); gMetalDst = nil; }
             gMetalLen = 0;
+            if (q[@"bare"].length) return @"gpublit: bare drop done (src/dst released, no realloc)";
         }
         if (q[@"newq"].length) {
             if (gMetalQueue) { ((void (*)(id, SEL))(void *)objc_msgSend)(gMetalQueue, NSSelectorFromString(@"release")); gMetalQueue = nil; }
